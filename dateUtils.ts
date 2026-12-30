@@ -11,3 +11,6 @@ export const formatDateBE = (dateStr?: string) => {
   if (!d) return dateStr;
   return d.toLocaleDateString('th-TH', { day: 'numeric', month: 'long', year: 'numeric' });
 };
+
+/** The Thai academic year (B.E.) of a date. January to April still belong to the year that began the June before. */
+export const academicYearBE = (d: Date = new Date()): string => String(d.getFullYear() + 543 - (d.getMonth() < 4 ? 1 : 0));

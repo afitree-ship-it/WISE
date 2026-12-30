@@ -1,367 +1,190 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, UserCircle, KeyRound, ArrowRight, ArrowLeft, RefreshCw, AlertCircle, ShieldCheck, Eye, EyeOff, CheckCircle2 } from 'lucide-react';
-import { Language } from '../../types';
-import { studentCall, StudentBundle, StudentSession } from '../../studentApi';
-import { isTH } from './shared';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, UserCircle, ArrowRight, RefreshCw, AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react';
+import { Language, Major } from '../../types';
+import { StudentBundle, StudentSession, netText, studentCall } from '../../studentApi';
+import { isTH, majorName } from './shared';
+
+export type LoginMode = 'login' | 'register';
 
 interface Props {
-  open: boolean;
+  mode: LoginMode | null; // null = closed
   lang: Language;
-  studentStatuses?: any[];
+  onMode: (m: LoginMode) => void;
   onClose: () => void;
-  onSuccess: (session: StudentSession, bundle: StudentBundle) => void;
+  onSuccess: (session: StudentSession, bundle: StudentBundle, keep: boolean) => void;
+  note?: string; // why the student has to sign in again
 }
-
-type Mode = 'login' | 'setup';
 
 const T = {
   th: {
-    title: 'เข้าสู่ระบบนักศึกษา', sub: 'สำหรับนักศึกษาฝึกงานและสหกิจศึกษา WISE',
-    id: 'รหัสนักศึกษา', idPh: 'เช่น 4065xxxxx', next: 'ถัดไป', back: 'กลับ',
-    pin: 'PIN เข้าสู่ระบบ (4–6 หลัก)', pinPh: '••••', login: 'เข้าสู่ระบบนักศึกษา',
-    setupTitle: 'ตั้ง PIN สำหรับเข้าใช้งานครั้งแรก', setupSub: 'กรอกรหัสนักศึกษาและตั้ง PIN เพื่อเข้าใช้งาน',
-    notMe: 'ไม่ใช่ฉัน', isMe: 'ตรวจสอบชื่อให้ถูกต้องก่อนตั้ง PIN',
-    newPin: 'ตั้ง PIN ใหม่ (ตัวเลข 4–6 หลัก)', confirm: 'ยืนยัน PIN อีกครั้ง', setup: 'บันทึก PIN และเข้าสู่ระบบ',
-    switchToSetup: 'ยังไม่เคยตั้ง PIN? แตะเพื่อตั้ง PIN ครั้งแรก',
-    switchToLogin: 'ตั้ง PIN ไว้แล้ว? แตะเพื่อเข้าสู่ระบบ',
-    errNotFound: 'ไม่พบรหัสนี้ในฐานข้อมูลนักศึกษา กรุณาตรวจสอบความถูกต้องหรือติดต่อเจ้าหน้าที่ WISE',
-    errPinFormat: 'PIN ต้องเป็นตัวเลข 4–6 หลัก', errMismatch: 'PIN ทั้งสองช่องไม่ตรงกัน',
-    errName: 'ชื่อจริงไม่ตรงกับข้อมูลในระบบ', errWrong: (n: number) => `PIN ไม่ถูกต้อง (เหลือโอกาสกรอกอีก ${n} ครั้ง)`,
-    errLocked: (m: number) => `กรอก PIN ผิดหลายครั้ง ระบบระงับชั่วคราว ลองใหม่ได้ในอีก ${m} นาที`,
-    errHasPin: 'รหัสนี้ตั้ง PIN ไว้แล้ว กรุณาเข้าสู่ระบบด้วย PIN', errNet: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาลองใหม่อีกครั้ง',
-    errBackend: 'ระบบล็อกอินนักศึกษายังไม่พร้อมใช้งาน กรุณาติดต่อเจ้าหน้าที่',
-    forgot: 'ลืม PIN? ติดต่อเจ้าหน้าที่ WISE เพื่อรีเซ็ต',
-    note: 'ไม่ต้องล็อกอินก็สามารถดูกำหนดการ เอกสาร และสถานที่ฝึกได้ตามปกติ',
-    checking: 'กำลังตรวจสอบ...',
-    loggingIn: 'กำลังเข้าสู่ระบบ...',
-    settingUp: 'กำลังบันทึก PIN...',
-    found: 'พบข้อมูลในระบบ',
-    needSetupPrompt: 'รหัสนี้ยังไม่เคยตั้ง PIN กรุณาตั้ง PIN เพื่อเริ่มใช้งาน',
+    login: 'เข้าสู่ระบบ', register: 'สมัครสมาชิก',
+    loginSub: 'ใช้รหัสนักศึกษาและรหัสผ่านที่ตั้งไว้ตอนสมัคร',
+    registerSub: 'เจ้าหน้าที่ WISE จะตรวจสอบและอนุมัติบัญชีก่อนใช้งานครั้งแรก',
+    id: 'รหัสนักศึกษา', name: 'ชื่อ-นามสกุล (มีคำนำหน้า)', major: 'สาขาวิชา', pickMajor: 'เลือกสาขาวิชา',
+    phone: 'เบอร์โทรศัพท์', email: 'อีเมล (ถ้ามี)', pass: 'รหัสผ่าน', passHint: 'อย่างน้อย 8 ตัว และห้ามใช้รหัสนักศึกษา', pass2: 'ยืนยันรหัสผ่าน',
+    show: 'แสดงรหัสผ่าน', hide: 'ซ่อนรหัสผ่าน', working: 'กำลังดำเนินการ…', close: 'ปิด',
+    forgot: 'ลืมรหัสผ่าน ติดต่อเจ้าหน้าที่ WISE เพื่อขอรหัสชั่วคราว',
+    doneTitle: 'ส่งใบสมัครแล้ว', doneText: 'รอเจ้าหน้าที่ WISE อนุมัติบัญชี เมื่ออนุมัติแล้วจะเข้าสู่ระบบด้วยรหัสนักศึกษาและรหัสผ่านที่ตั้งไว้ได้',
+    mismatch: 'รหัสผ่านทั้งสองช่องไม่ตรงกัน',
+    err: {
+      wrong_login: 'รหัสนักศึกษาหรือรหัสผ่านไม่ถูกต้อง', locked: 'กรอกรหัสผิดหลายครั้ง กรุณารอ 15 นาทีแล้วลองใหม่',
+      account_pending: 'บัญชีนี้ยังรอเจ้าหน้าที่อนุมัติ', account_rejected: 'บัญชีนี้ไม่ได้รับการอนุมัติ ตรวจสอบข้อมูลแล้วสมัครใหม่ได้',
+      account_suspended: 'บัญชีนี้ถูกระงับ กรุณาติดต่อเจ้าหน้าที่ WISE', exists: 'รหัสนักศึกษานี้สมัครไว้แล้ว ถ้าคุณไม่ได้เป็นคนสมัคร กรุณาแจ้งเจ้าหน้าที่ WISE',
+      id_format: 'รหัสนักศึกษาต้องเป็นตัวเลข 6 ถึง 15 หลัก', missing: 'กรุณากรอกชื่อเต็ม สาขา และเบอร์โทรที่มีอย่างน้อย 9 หลัก', email: 'รูปแบบอีเมลไม่ถูกต้อง',
+      password_format: 'รหัสผ่านต้องมีอย่างน้อย 8 ตัว', password_is_id: 'ห้ามใช้รหัสนักศึกษาเป็นรหัสผ่าน', busy: 'มีผู้ใช้งานพร้อมกันจำนวนมาก กรุณารอสักครู่แล้วลองใหม่',
+      password_weak: 'รหัสผ่านนี้เดาง่ายเกินไป ห้ามใช้เบอร์โทรของคุณหรือเลขเรียงกัน',
+    } as Record<string, string>,
+    net: 'ดำเนินการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง',
+    keep: 'จำการเข้าสู่ระบบไว้ 30 วัน', keepHint: 'อย่าเลือกถ้าเป็นเครื่องที่ใช้ร่วมกับคนอื่น',
   },
   en: {
-    title: 'Student Sign In', sub: 'For WISE internship & co-op students',
-    id: 'Student ID', idPh: 'e.g. 4065xxxxx', next: 'Next', back: 'Back',
-    pin: 'Sign-in PIN (4–6 digits)', pinPh: '••••', login: 'Sign In as Student',
-    setupTitle: 'First-time PIN Setup', setupSub: 'Set a secure PIN for future logins',
-    notMe: 'Not me', isMe: 'Please check your name carefully before setting PIN',
-    newPin: 'New PIN (4–6 digits)', confirm: 'Confirm PIN', setup: 'Save PIN & Sign In',
-    switchToSetup: 'First time here? Set your PIN',
-    switchToLogin: 'Already have a PIN? Sign in',
-    errNotFound: 'Student ID not found in the placement records. Please contact WISE staff.',
-    errPinFormat: 'PIN must be 4–6 digits', errMismatch: 'The PINs do not match',
-    errName: 'Name does not match records', errWrong: (n: number) => `Incorrect PIN (${n} attempts left)`,
-    errLocked: (m: number) => `Too many wrong attempts. Try again in ${m} min`,
-    errHasPin: 'This ID already has a PIN. Please sign in.', errNet: 'Could not connect. Please try again.',
-    errBackend: 'Student sign-in service is currently unavailable.',
-    forgot: 'Forgot PIN? Contact WISE staff to reset.',
-    note: 'You can still view the schedule, forms and partner sites without signing in.',
-    checking: 'Checking...',
-    loggingIn: 'Signing in...',
-    settingUp: 'Saving PIN...',
-    found: 'Record found',
-    needSetupPrompt: 'This ID does not have a PIN yet. Please set your PIN below.',
+    login: 'Sign in', register: 'Create account',
+    loginSub: 'Use your student ID and the password you chose when registering',
+    registerSub: 'WISE staff check and approve each account before its first use',
+    id: 'Student ID', name: 'Full name', major: 'Major', pickMajor: 'Choose your major',
+    phone: 'Phone number', email: 'Email (optional)', pass: 'Password', passHint: 'At least 8 characters, and not your student ID', pass2: 'Confirm password',
+    show: 'Show password', hide: 'Hide password', working: 'Working…', close: 'Close',
+    forgot: 'Forgot your password? Ask WISE staff for a temporary one.',
+    doneTitle: 'Registration sent', doneText: 'WISE staff will review your account. Once approved, sign in with your student ID and password.',
+    mismatch: 'The two passwords do not match',
+    err: {
+      wrong_login: 'Wrong student ID or password', locked: 'Too many wrong attempts. Please wait 15 minutes.',
+      account_pending: 'This account is waiting for staff approval', account_rejected: 'This account was not approved. Check your details and register again.',
+      account_suspended: 'This account is suspended. Please contact WISE staff.', exists: 'This student ID is already registered. If that was not you, tell WISE staff.',
+      id_format: 'The student ID must be 6 to 15 digits', missing: 'Please enter your full name, major and a phone number of at least 9 digits', email: 'The email address is not valid',
+      password_format: 'The password needs at least 8 characters', password_is_id: 'Your student ID cannot be your password', busy: 'Many people are using the system right now. Please wait a moment and try again.',
+      password_weak: 'This password is too easy to guess. Do not use your phone number or a simple sequence.',
+    } as Record<string, string>,
+    net: 'That did not work. Please try again.',
+    keep: 'Stay signed in for 30 days', keepHint: 'Leave this off on a shared device',
   },
 };
 
-const normId = (v: any) => {
-  const s = String(v ?? '').trim();
-  return /^\d+$/.test(s) ? s.replace(/^0+(?=\d)/, '') : s;
-};
+const inp = 'w-full h-[50px] px-4 rounded-xl bg-white text-[#2a0114] text-[16px] placeholder:text-slate-400 outline-none ring-2 ring-transparent focus:ring-[#D4AF37] transition';
+/** Thai digits and spaces are fine to type; the ID is stored as plain digits. */
+const plainId = (s: string) => s.replace(/[๐-๙]/g, d => String(d.charCodeAt(0) - 0x0e50)).replace(/[\s-]/g, '');
+const EMPTY = { studentId: '', name: '', major: '', phone: '', email: '', password: '', password2: '' };
 
-const pinCls = 'w-full h-12 px-4 rounded-xl bg-white text-[#2a0114] text-lg tracking-[0.35em] font-semibold placeholder:tracking-normal placeholder:font-normal placeholder:text-slate-400 outline-none ring-2 ring-transparent focus:ring-[#D4AF37] transition';
-const textCls = 'w-full h-12 px-4 rounded-xl bg-white text-[#2a0114] text-[15px] font-medium placeholder:text-slate-400 placeholder:font-normal outline-none ring-2 ring-transparent focus:ring-[#D4AF37] transition';
+const Row: React.FC<{ label: string; hint?: string; children: React.ReactNode }> = ({ label, hint, children }) => (
+  <label className="block">
+    <span className="block text-[14px] font-medium text-white/90 mb-1.5">{label}</span>
+    {children}
+    {hint && <span className="block text-[13px] text-white/70 mt-1">{hint}</span>}
+  </label>
+);
 
-const StudentLogin: React.FC<Props> = ({ open, lang, studentStatuses, onClose, onSuccess }) => {
+const StudentLogin: React.FC<Props> = ({ mode, lang, onMode, onClose, onSuccess, note }) => {
   const L = isTH(lang) ? T.th : T.en;
-  const [mode, setMode] = useState<Mode>('login');
-  const [sid, setSid] = useState('');
-  const [pin, setPin] = useState('');
-  const [pin2, setPin2] = useState('');
+  const [f, setF] = useState(EMPTY);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [showPin, setShowPin] = useState(false);
-  const sidInputRef = useRef<HTMLInputElement>(null);
+  const [sent, setSent] = useState(false);
+  const [show, setShow] = useState(false);
+  // On by default on phones and tablets, which are personal; off on computers, which may be shared
+  const [keep, setKeep] = useState(() => window.matchMedia('(pointer: coarse)').matches);
+  const first = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (open) {
-      setMode('login');
-      setPin('');
-      setPin2('');
-      setErr('');
-      setBusy(false);
-      setTimeout(() => sidInputRef.current?.focus(), 80);
-    }
-  }, [open]);
+    setErr(''); setSent(false); setShow(false);
+    if (!mode) { setF(EMPTY); return; }
+    setF(v => ({ ...v, password: '', password2: '' }));
+    // On a phone the keyboard would cover half of the form before it is read
+    const t = setTimeout(() => { if (!window.matchMedia('(pointer: coarse)').matches) first.current?.focus(); }, 80);
+    return () => clearTimeout(t);
+  }, [mode]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!mode) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, busy, onClose]);
+  }, [mode, busy, onClose]);
 
-  const findLocalStudent = (id: string) => {
-    const target = normId(id);
-    if (!target) return null;
-    let list = studentStatuses;
-    if (!list || !list.length) {
-      try { list = JSON.parse(localStorage.getItem('wise_student_statuses') || '[]'); } catch { list = []; }
-    }
-    return list?.find((s: any) => normId(s.studentId) === target || normId(s.id) === target) || null;
-  };
+  if (!mode) return null;
+  const set = (k: keyof typeof EMPTY) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => { setF(v => ({ ...v, [k]: e.target.value })); setErr(''); };
 
-  // Instant local identification (0 ms response time!)
-  const localMatched = useMemo(() => {
-    const trimmed = sid.trim();
-    if (trimmed.length < 3) return null;
-    return findLocalStudent(trimmed);
-  }, [sid, studentStatuses]);
-
-  if (!open) return null;
-
-  const fail = (r: any) => {
-    const m = r?.message;
-    if (m === 'not_found') setErr(L.errNotFound);
-    else if (m === 'pin_format') setErr(L.errPinFormat);
-    else if (m === 'wrong_pin') setErr(L.errWrong(r.left ?? 0));
-    else if (m === 'locked') setErr(L.errLocked(Math.max(1, Math.ceil(((r.until || Date.now()) - Date.now()) / 60000))));
-    else if (m === 'has_pin') {
-      try { localStorage.setItem(`wise_pin_${normId(sid.trim())}`, 'has_pin'); } catch {}
-      setErr(L.errHasPin);
-      setMode('login');
-    }
-    else if (m === 'no_pin') {
-      try { localStorage.setItem(`wise_pin_${normId(sid.trim())}`, 'no_pin'); } catch {}
-      setErr(L.needSetupPrompt);
-      setMode('setup');
-    }
-    else if (m === 'Unknown type: student' || (r?.status === 'error' && m && String(m).includes('Unknown type'))) setErr(L.errBackend);
-    else setErr(L.errNet);
-  };
-
-  const run = async (fn: () => Promise<void>) => {
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    if (mode === 'register' && f.password !== f.password2) { setErr(L.mismatch); return; }
     setBusy(true); setErr('');
     try {
-      await fn();
-    } catch {
-      setErr(L.errNet);
-    } finally {
-      setBusy(false);
-    }
+      const { password2, ...data } = f;
+      const r = await studentCall(mode, mode === 'login' ? { studentId: plainId(f.studentId), password: f.password, remember: keep } : { ...data, studentId: plainId(f.studentId) });
+      if (r?.status !== 'success') setErr(L.err[r?.message] || L.net);
+      else if (mode === 'register') { setSent(true); setF(EMPTY); }
+      else onSuccess({ token: r.token, studentId: r.bundle.studentId }, r.bundle, keep);
+    } catch (x) { setErr(netText(x, isTH(lang))); } finally { setBusy(false); }
   };
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const id = sid.trim();
-    if (!id) return;
-    if (!/^\d{4,6}$/.test(pin)) {
-      setErr(L.errPinFormat);
-      return;
-    }
-
-    run(async () => {
-      const r = await studentCall('login', { studentId: id, pin });
-      if (r?.status === 'success' && r.token) {
-        try { localStorage.setItem(`wise_pin_${normId(id)}`, 'has_pin'); } catch {}
-        onSuccess({ token: r.token, studentId: id }, r.bundle);
-      } else {
-        fail(r);
-      }
-    });
-  };
-
-  const handleSetupSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const id = sid.trim();
-    if (!id) return;
-    if (!/^\d{4,6}$/.test(pin)) return setErr(L.errPinFormat);
-    if (pin !== pin2) return setErr(L.errMismatch);
-
-    run(async () => {
-      const r = await studentCall('setup', { studentId: id, pin });
-      if (r?.status === 'success' && r.token) {
-        try { localStorage.setItem(`wise_pin_${normId(id)}`, 'has_pin'); } catch {}
-        onSuccess({ token: r.token, studentId: id }, r.bundle);
-      } else {
-        fail(r);
-      }
-    });
-  };
-
-  const pinInputField = (
-    value: string,
-    set: (v: string) => void,
-    ph: string,
-    labelText: string,
-    showToggle = true
-  ) => (
-    <label className="block">
-      <span className="block text-[12.5px] font-medium text-white/80 mb-1.5">{labelText}</span>
-      <span className="relative block">
-        <input
-          type={showPin ? 'text' : 'password'}
-          inputMode="numeric"
-          autoComplete="off"
-          maxLength={6}
-          value={value}
-          onChange={e => { set(e.target.value.replace(/\D/g, '')); setErr(''); }}
-          placeholder={ph}
-          className={`${pinCls} pr-12`}
-        />
-        {showToggle && (
-          <button
-            type="button"
-            onClick={() => setShowPin(v => !v)}
-            className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 transition"
-            aria-label="Toggle PIN visibility"
-          >
-            {showPin ? <EyeOff size={18} /> : <Eye size={18} />}
-          </button>
-        )}
-      </span>
-    </label>
+  const passInput = (k: 'password' | 'password2') => (
+    <span className="relative block">
+      <input type={show ? 'text' : 'password'} name={k} value={f[k]} onChange={set(k)} required autoComplete={mode === 'login' ? 'current-password' : 'new-password'} className={`${inp} pe-12`} />
+      <button type="button" onClick={() => setShow(s => !s)} aria-label={show ? L.hide : L.show} className="absolute end-[3px] top-[3px] w-11 h-11 flex items-center justify-center text-slate-500 hover:text-[#630330]">
+        {show ? <EyeOff size={19} /> : <Eye size={19} />}
+      </button>
+    </span>
   );
 
   return (
-    <div
-      className="fixed inset-0 z-[300] flex items-end sm:items-center justify-center sm:p-6 bg-[#12000a]/80 backdrop-blur-xl wise-fade-in"
-      onMouseDown={() => !busy && onClose()}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="st-login-title"
-        onMouseDown={e => e.stopPropagation()}
-        className="wise-pop-in w-full sm:max-w-[440px] max-h-[92svh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] bg-[#2a0114]/95 border border-white/10 shadow-[0_40px_100px_-20px_rgba(0,0,0,0.8)] relative"
-      >
-        <div className="pointer-events-none absolute inset-0 rounded-[inherit] overflow-hidden">
-          <div className="absolute -top-24 -right-16 w-72 h-72 rounded-full bg-[#D4AF37]/15 blur-3xl" />
-          <div className="absolute -bottom-24 -left-16 w-72 h-72 rounded-full bg-[#7A0B3D]/60 blur-3xl" />
+    <div className="fixed inset-0 z-[300] flex items-end sm:items-center justify-center sm:p-6 bg-[#12000a]/80 backdrop-blur-xl wise-fade-in">
+      <div role="dialog" aria-modal="true" aria-labelledby="st-login-title" className="wise-pop-in w-full sm:max-w-[460px] max-h-[94svh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] wp bg-[#2a0114] border border-white/10 px-5 pt-5 pb-[calc(24px+env(safe-area-inset-bottom))] sm:p-8 overscroll-contain">
+        <div className="flex items-start gap-3.5">
+          <div className="w-11 h-11 shrink-0 rounded-2xl bg-[#D4AF37]/20 text-[#E8CF7A] flex items-center justify-center"><UserCircle size={24} /></div>
+          <div className="flex-1 min-w-0">
+            <h3 id="st-login-title" className="text-[19px] font-medium text-white leading-tight">{L[mode]}</h3>
+            <p className="text-[13.5px] text-white/75 mt-0.5 leading-relaxed">{mode === 'login' ? L.loginSub : L.registerSub}</p>
+            {note && mode === 'login' && <p role="status" className="mt-1.5 text-[14px] leading-relaxed text-[#f3d98b]">{note}</p>}
+          </div>
+          <button onClick={onClose} disabled={busy} aria-label={L.close} className="w-11 h-11 -me-2 -mt-1 shrink-0 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 disabled:opacity-40"><X size={21} /></button>
         </div>
 
-        <div className="relative p-6 sm:p-8">
-          {/* Header */}
-          <div className="flex items-start gap-3.5">
-            <div className="w-12 h-12 shrink-0 rounded-2xl bg-[#D4AF37]/20 border border-[#D4AF37]/40 text-[#E8CF7A] flex items-center justify-center shadow-inner">
-              {mode === 'setup' ? <ShieldCheck size={24} /> : <KeyRound size={24} />}
-            </div>
-            <div className="flex-1 min-w-0">
-              <h3 id="st-login-title" className="text-lg sm:text-xl font-bold text-white leading-tight">
-                {mode === 'setup' ? L.setupTitle : L.title}
-              </h3>
-              <p className="text-[12.5px] text-white/60 mt-0.5">
-                {mode === 'setup' ? L.setupSub : L.sub}
-              </p>
-            </div>
-            <button
-              onClick={onClose}
-              disabled={busy}
-              className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 transition disabled:opacity-40"
-              aria-label="close"
-            >
-              <X size={18} />
-            </button>
+        <div className="mt-5 grid grid-cols-2 gap-1 p-1 rounded-xl bg-white/10">
+          {(['login', 'register'] as LoginMode[]).map(m => (
+            <button key={m} type="button" onClick={() => onMode(m)} disabled={busy} aria-pressed={mode === m} className={`h-11 rounded-lg text-[15px] font-medium transition ${mode === m ? 'bg-white text-[#630330]' : 'text-white/75 hover:text-white'}`}>{L[m]}</button>
+          ))}
+        </div>
+
+        {sent ? (
+          <div className="mt-6 text-center text-white" role="status">
+            <CheckCircle2 size={40} className="mx-auto text-emerald-300" />
+            <p className="mt-3 text-[17px] font-semibold">{L.doneTitle}</p>
+            <p className="mt-1.5 text-[14px] text-white/75 leading-relaxed">{L.doneText}</p>
+            <button onClick={onClose} className="mt-6 w-full h-[52px] rounded-2xl bg-[#D4AF37] text-[#2a0114] text-[16px] font-semibold">{L.close}</button>
           </div>
-
-          {/* Form */}
-          <form onSubmit={mode === 'login' ? handleLoginSubmit : handleSetupSubmit} className="mt-6 space-y-4">
-            {/* Student ID */}
-            <label className="block">
-              <span className="block text-[12.5px] font-medium text-white/80 mb-1.5">{L.id}</span>
-              <input
-                ref={sidInputRef}
-                value={sid}
-                inputMode="numeric"
-                autoComplete="username"
-                onChange={e => { setSid(e.target.value.trim()); setErr(''); }}
-                placeholder={L.idPh}
-                className={textCls}
-              />
-            </label>
-
-            {/* Instant Identification Banner (0ms) */}
-            {localMatched && (
-              <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-[#D4AF37]/20 border border-[#D4AF37]/40 text-[#F3E3B6] animate-fadeIn shadow-sm">
-                <span className="w-7 h-7 rounded-xl bg-[#D4AF37] text-[#2a0114] text-xs font-bold flex items-center justify-center shrink-0">
-                  <CheckCircle2 size={16} />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <span className="text-[10px] font-bold text-[#D4AF37] uppercase tracking-wider block">
-                    {L.found}
-                  </span>
-                  <span className="font-bold block truncate text-white text-[14px]">
-                    {localMatched.name}
-                  </span>
-                  {(localMatched.major || localMatched.internshipType) && (
-                    <span className="text-[11.5px] text-white/70 block truncate mt-0.5">
-                      {[localMatched.major, localMatched.internshipType].filter(Boolean).join(' · ')}
-                    </span>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* PIN Inputs */}
-            {mode === 'login' ? (
-              pinInputField(pin, setPin, L.pinPh, L.pin)
-            ) : (
+        ) : (
+          <form onSubmit={submit} className="mt-5 space-y-4">
+            <Row label={L.id}><input ref={first} name="studentId" value={f.studentId} onChange={set('studentId')} required inputMode="numeric" autoComplete="username" className={inp} /></Row>
+            {mode === 'register' && (
               <>
-                {pinInputField(pin, setPin, L.pinPh, L.newPin)}
-                {pinInputField(pin2, setPin2, L.pinPh, L.confirm, false)}
+                <Row label={L.name}><input name="name" value={f.name} onChange={set('name')} required autoComplete="name" className={inp} /></Row>
+                <Row label={L.major}>
+                  <select name="major" value={f.major} onChange={set('major')} required className={inp}>
+                    <option value="">{L.pickMajor}</option>
+                    {Object.values(Major).map(m => <option key={m} value={m}>{majorName(m, lang)}</option>)}
+                  </select>
+                </Row>
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <Row label={L.phone}><input name="phone" value={f.phone} onChange={set('phone')} required type="tel" autoComplete="tel" className={inp} /></Row>
+                  <Row label={L.email}><input name="email" value={f.email} onChange={set('email')} type="email" autoComplete="email" className={inp} /></Row>
+                </div>
               </>
             )}
-
-            {/* Error Message */}
-            {err && (
-              <div role="alert" className="flex items-start gap-2.5 text-[13px] text-rose-200 bg-rose-500/15 border border-rose-400/30 rounded-xl p-3 animate-shake">
-                <AlertCircle size={17} className="shrink-0 mt-0.5 text-rose-400" />
-                <span className="leading-snug">{err}</span>
-              </div>
+            <Row label={L.pass} hint={mode === 'register' ? L.passHint : undefined}>{passInput('password')}</Row>
+            {mode === 'register' && <Row label={L.pass2}>{passInput('password2')}</Row>}
+            {mode === 'login' && (
+              <label className="flex items-center gap-3 min-h-[48px] text-white cursor-pointer">
+                <input type="checkbox" name="keep" checked={keep} onChange={e => setKeep(e.target.checked)} className="wise-check !w-[22px] !h-[22px] shrink-0" />
+                <span className="min-w-0"><span className="block text-[15px] leading-snug">{L.keep}</span><span className="block text-[13px] leading-snug text-white/70">{L.keepHint}</span></span>
+              </label>
             )}
-
-            {/* Primary Action Button */}
-            <button
-              type="submit"
-              disabled={busy || !sid.trim() || pin.length < 4 || (mode === 'setup' && pin2.length < 4)}
-              className="w-full h-12 rounded-2xl bg-[#630330] hover:bg-[#7a0b3d] text-white text-[15.5px] font-bold flex items-center justify-center gap-2.5 shadow-lg shadow-[#630330]/40 hover:shadow-[#630330]/60 active:scale-[0.99] transition disabled:bg-white/10 disabled:text-white/40 disabled:cursor-not-allowed"
-            >
-              {busy ? (
-                <RefreshCw size={18} className="animate-spin" />
-              ) : mode === 'setup' ? (
-                <ShieldCheck size={19} />
-              ) : (
-                <ArrowRight size={19} />
-              )}
-              <span>{busy ? (mode === 'setup' ? L.settingUp : L.loggingIn) : (mode === 'setup' ? L.setup : L.login)}</span>
+            {err && <div role="alert" className="flex items-start gap-2.5 text-[13.5px] text-rose-100 bg-rose-500/20 border border-rose-400/40 rounded-xl p-3"><AlertCircle size={17} className="shrink-0 mt-0.5" /><span>{err}</span></div>}
+            <button type="submit" disabled={busy} className="w-full h-[52px] rounded-2xl bg-[#D4AF37] hover:bg-[#e3be42] text-[#2a0114] text-[16.5px] font-semibold flex items-center justify-center gap-2 transition disabled:opacity-60">
+              {busy ? <RefreshCw size={18} className="animate-spin" /> : <ArrowRight size={18} />}{busy ? L.working : L[mode]}
             </button>
-
-            {/* Mode Switcher Buttons */}
-            <div className="pt-2 flex flex-col gap-2 text-center text-[13px]">
-              {mode === 'login' ? (
-                <button
-                  type="button"
-                  onClick={() => { setMode('setup'); setPin(''); setPin2(''); setErr(''); }}
-                  className="text-[#E8CF7A] hover:underline font-medium py-1 transition"
-                >
-                  {L.switchToSetup}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => { setMode('login'); setPin(''); setPin2(''); setErr(''); }}
-                  className="text-[#E8CF7A] hover:underline font-medium py-1 transition"
-                >
-                  {L.switchToLogin}
-                </button>
-              )}
-              <span className="text-white/40 text-[11.5px]">{L.forgot}</span>
-            </div>
+            {mode === 'login' && <p className="text-[13.5px] leading-relaxed text-white/75 text-center">{L.forgot}</p>}
           </form>
-
-          <p className="mt-5 pt-4 border-t border-white/10 text-[11px] text-white/40 text-center">
-            {L.note}
-          </p>
-        </div>
+        )}
       </div>
     </div>
   );

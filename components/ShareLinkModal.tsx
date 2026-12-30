@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Copy, Check, Link, ExternalLink, Lock } from 'lucide-react';
 import { Major } from '../types';
+import { TERMS } from '../constants';
 import { Modal, btn, MAJOR_META } from './admin/ui';
+import { getAdminKey, getShareKey, post } from '../studentApi';
 
 interface ShareLinkModalProps {
   isOpen: boolean;
@@ -27,6 +29,8 @@ const Chip: React.FC<{ active: boolean; onClick: () => void; children: React.Rea
   </button>
 );
 
+const askBox = (el: HTMLDivElement | null) => { el?.scrollIntoView({ block: 'nearest' }); };
+
 export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
   isOpen,
   onClose,
@@ -38,11 +42,33 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [shareUrl, setShareUrl] = useState('');
+  // The list link carries a key, so only people who received it can open the names
+  const [linkKey, setLinkKey] = useState(getShareKey);
+  const [keyFailed, setKeyFailed] = useState(false);
+  useEffect(() => {
+    if (!isOpen || kind === 'dashboard' || linkKey) return;
+    setKeyFailed(false);
+    post({ type: 'staffData', op: 'shareKey', adminKey: getAdminKey() })
+      .then(r => { if (r?.shareKey) setLinkKey(r.shareKey); else setKeyFailed(true); })
+      .catch(() => setKeyFailed(true));
+  }, [isOpen, kind, linkKey]);
+  const ready = kind === 'dashboard' || !!linkKey;
+  // For when a link reached someone it should not have
+  const [renew, setRenew] = useState<'' | 'ask' | 'busy' | 'done' | 'failed'>('');
+  useEffect(() => { if (isOpen) setRenew(''); }, [isOpen]);
+  const newLink = async () => {
+    setRenew('busy');
+    try {
+      const r = await post({ type: 'staffData', op: 'newShareKey', adminKey: getAdminKey() });
+      if (!r?.shareKey) throw new Error();
+      setLinkKey(r.shareKey); setRenew('done');
+    } catch { setRenew('failed'); }
+  };
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Filter options inside the modal
   const yearOptions = availableYears && availableYears.length > 0 ? availableYears : (years.length > 0 ? years : ['2568', '2567', '2566']);
-  const termOptions = availableTerms && availableTerms.length > 0 ? availableTerms : ['1', '2'];
+  const termOptions = availableTerms && availableTerms.length > 0 ? availableTerms : TERMS;
 
   const [selectedYears, setSelectedYears] = useState<string[]>(years);
   const [selectedTerms, setSelectedTerms] = useState<string[]>(terms);
@@ -60,19 +86,20 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
 
   // Construct URL dynamically
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && ready) {
       const params = new URLSearchParams();
       params.set('view', kind === 'dashboard' ? 'stats' : 'summary');
       if (selectedYears.length > 0) params.set('years', selectedYears.join(','));
       if (selectedTerms.length > 0) params.set('terms', selectedTerms.join(','));
       if (selectedMajors.length > 0) params.set('majors', selectedMajors.join(','));
+      if (kind === 'summary') params.set('k', linkKey);
 
       const pathname = window.location.pathname.endsWith('/') ? window.location.pathname : `${window.location.pathname}/`;
       const url = `${window.location.origin}${pathname}#?${params.toString()}`;
       setShareUrl(url);
       setCopied(false);
     }
-  }, [isOpen, selectedYears, selectedTerms, selectedMajors, kind]);
+  }, [isOpen, selectedYears, selectedTerms, selectedMajors, kind, ready, linkKey]);
 
   const handleCopy = async () => {
     try {
@@ -125,11 +152,11 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
       zIndex="z-[300]"
       footer={
         <>
-          <button onClick={() => window.open(shareUrl, '_blank')} className={`${btn('ghost', 'sm')} mr-auto`}>
+          <button onClick={() => window.open(shareUrl, '_blank')} disabled={!ready} className={`${btn('ghost', 'sm')} mr-auto`}>
             <ExternalLink size={14} /> ทดลองเปิด
           </button>
           <button onClick={onClose} className={btn('secondary')}>ปิด</button>
-          <button onClick={handleCopy} className={btn('primary')}>
+          <button onClick={handleCopy} disabled={!ready} className={btn('primary')}>
             {copied ? <><Check size={15} /> คัดลอกแล้ว</> : <><Copy size={15} /> คัดลอกลิงก์</>}
           </button>
         </>
@@ -177,7 +204,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
               ref={inputRef}
               type="text"
               readOnly
-              value={shareUrl}
+              value={ready ? shareUrl : keyFailed ? 'สร้างลิงก์ไม่สำเร็จ กรุณาปิดแล้วลองใหม่' : 'กำลังสร้างลิงก์…'}
               onFocus={(e) => e.currentTarget.select()}
               className="flex-1 min-w-0 bg-transparent outline-none font-mono text-xs text-slate-600 dark:text-slate-300"
             />
@@ -190,9 +217,28 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
         <div className="flex gap-2.5 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
           <Lock size={14} className="shrink-0 mt-0.5 text-slate-400" />
           {kind === 'dashboard'
-            ? <p>ผู้รับลิงก์ดูได้เฉพาะ<b>ตัวเลขสถิติและกราฟ</b> โดยไม่ต้องล็อกอิน ไม่มีรายชื่อหรือรหัสนักศึกษา และแก้ไขข้อมูลไม่ได้</p>
-            : <p>อาจารย์เปิดลิงก์ได้จากทุกอุปกรณ์โดย<b>ไม่ต้องล็อกอิน</b> เพื่อดูรายชื่อและพิมพ์ระบุอาจารย์นิเทศ ข้อมูลจะแสดงให้ทุกคนเห็นทันที และช่องที่มีผู้กำลังกรอกจะถูกล็อกไว้</p>}
+            ? <p>ผู้รับลิงก์ดูได้เฉพาะ<b>ตัวเลขสถิติและกราฟ</b> โดยไม่ต้องเข้าสู่ระบบ ไม่มีรายชื่อหรือรหัสนักศึกษา และแก้ไขข้อมูลไม่ได้</p>
+            : <p>อาจารย์เปิดลิงก์ได้จากทุกอุปกรณ์โดย<b>ไม่ต้องเข้าสู่ระบบ</b> เพื่อดูรายชื่อและพิมพ์ระบุอาจารย์นิเทศ ข้อมูลจะแสดงให้ทุกคนเห็นทันที และช่องที่มีผู้กำลังกรอกจะถูกล็อกไว้</p>}
         </div>
+
+        {kind === 'summary' && !!getAdminKey() && (
+          <div className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            {renew === 'ask' || renew === 'busy' ? (
+              <div ref={askBox} className="p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 text-amber-900 dark:text-amber-200">
+                <p>ลิงก์รายชื่อทุกลิงก์ที่เคยส่งไปจะเปิดไม่ได้อีก ต้องส่งลิงก์ใหม่ให้อาจารย์ทุกคน</p>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <button onClick={newLink} disabled={renew === 'busy'} className={btn('danger', 'sm')}>{renew === 'busy' ? 'กำลังสร้าง…' : 'ปิดลิงก์เดิมและสร้างใหม่'}</button>
+                  <button onClick={() => setRenew('')} disabled={renew === 'busy'} className={btn('ghost', 'sm')}>ยกเลิก</button>
+                </div>
+              </div>
+            ) : (
+              <p role="status">
+                {renew === 'done' ? 'ปิดลิงก์เดิมแล้ว ลิงก์ด้านบนเป็นลิงก์ใหม่ ' : renew === 'failed' ? <span className="text-rose-700 dark:text-rose-300">สร้างลิงก์ใหม่ไม่สำเร็จ ลิงก์เดิมยังใช้ได้ </span> : 'ลิงก์หลุดไปถึงคนอื่น? '}
+                {renew !== 'done' && <button type="button" onClick={() => setRenew('ask')} className="min-h-[44px] underline underline-offset-4 text-[#630330] dark:text-amber-300">ปิดลิงก์เดิมและสร้างใหม่</button>}
+              </p>
+            )}
+          </div>
+        )}
       </div>
     </Modal>
   );

@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { StudentStatusRecord, ApplicationStatus, Major, InternshipType, ScheduleEvent, LocalizedString, Language } from '../types';
 import { localize } from '../localize';
+import { TERMS } from '../constants';
 import { STATUS_META, STATUS_ORDER, MAJOR_META, MAJOR_LIST, TYPE_META, TYPE_LIST, TypeIcon, Segmented, selectCls, card } from './admin/ui';
 import { parseISO, formatTH, TH_MONTHS_SHORT } from './admin/DatePicker';
 
@@ -284,7 +285,7 @@ const Dashboard: React.FC<DashboardProps> = ({ students, schedules = [], mode, f
           value={filters.terms.length === 1 ? filters.terms[0] : 'all'}
           onChange={(v) => onFiltersChange({ ...filters, terms: v === 'all' ? [] : [v] })}
           className="h-10"
-          options={[{ value: 'all', label: 'ทุกเทอม' }, { value: '1', label: 'เทอม 1' }, { value: '2', label: 'เทอม 2' }]}
+          options={[{ value: 'all', label: 'ทุกเทอม' }, ...TERMS.map(t => ({ value: t, label: `เทอม ${t}` }))]}
         />
         <div className="flex flex-wrap gap-1.5">
           <button className={chip(filters.majors.length === 0)} onClick={() => onFiltersChange({ ...filters, majors: [] })}>ทุกสาขา</button>
@@ -320,7 +321,7 @@ const Dashboard: React.FC<DashboardProps> = ({ students, schedules = [], mode, f
                 {openList.list.slice(0, 60).map(s => (
                   <li key={s.id}>
                     <button onClick={() => onOpenStudent?.(s)} className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-left text-sm hover:bg-slate-50 dark:hover:bg-slate-800">
-                      <span className="truncate text-slate-700 dark:text-slate-200">{s.name}</span>
+                      <span className="min-w-0 break-words text-slate-700 dark:text-slate-200">{s.name}</span>
                       <span className="text-xs text-slate-400 font-mono shrink-0">{s.studentId}</span>
                     </button>
                   </li>
@@ -411,7 +412,7 @@ const Dashboard: React.FC<DashboardProps> = ({ students, schedules = [], mode, f
                   <div key={m} className="grid grid-cols-[96px_1fr_32px] items-center gap-3">
                     <div className="min-w-0">
                       <div className="text-sm font-medium text-slate-800 dark:text-slate-100 flex items-center gap-1.5"><span className={`w-2 h-2 rounded-full ${MAJOR_META[m].dot}`} />{MAJOR_META[m].short}</div>
-                      <div className="text-[11px] text-slate-400 truncate">{MAJOR_META[m].full}</div>
+                      <div className="text-[11px] text-slate-500 leading-snug break-words">{MAJOR_META[m].full}</div>
                     </div>
                     <div className="h-5 rounded-md bg-slate-100 dark:bg-slate-800 overflow-hidden">
                       <div className="h-full flex" style={{ width: `${(n / maxMajor) * 100}%` }}>
@@ -439,7 +440,7 @@ const Dashboard: React.FC<DashboardProps> = ({ students, schedules = [], mode, f
                     onMouseMove={(e) => tip.show(e, <TipRow label={t.label} value={`${t.value} คน`} />)} onMouseLeave={tip.hide}>
                     <span className={`text-[11px] tabular-nums text-slate-500 transition ${t.value ? 'opacity-100' : 'opacity-0'}`}>{t.value || ''}</span>
                     <div className="w-full max-w-[36px] rounded-t-[4px] bg-[#630330] dark:bg-amber-400 group-hover:opacity-80 transition" style={{ height: `${(t.value / maxMonth) * 100}%`, minHeight: t.value ? 3 : 0 }} />
-                    <span className="text-[10px] text-slate-400 whitespace-nowrap truncate max-w-full">{t.label}</span>
+                    <span className="text-[10px] text-slate-500 text-center leading-tight max-w-full">{t.label}</span>
                   </div>
                 ))}
               </div>
@@ -459,7 +460,7 @@ const Dashboard: React.FC<DashboardProps> = ({ students, schedules = [], mode, f
                 {d.topLocations.map(([loc, n]) => (
                   <li key={loc}>
                     <div className="flex items-center justify-between gap-3 text-sm mb-1">
-                      <span className="truncate text-slate-700 dark:text-slate-200 flex items-center gap-1.5"><MapPin size={12} className="text-slate-400 shrink-0" />{loc}</span>
+                      <span className="min-w-0 text-slate-700 dark:text-slate-200 flex items-start gap-1.5"><MapPin size={12} className="mt-1 text-slate-400 shrink-0" /><span className="min-w-0 break-words">{loc}</span></span>
                       <span className="tabular-nums font-semibold text-slate-900 dark:text-white">{n}</span>
                     </div>
                     <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800"><div className="h-full rounded-full bg-teal-500" style={{ width: `${(n / maxLoc) * 100}%` }} /></div>
@@ -477,7 +478,7 @@ const Dashboard: React.FC<DashboardProps> = ({ students, schedules = [], mode, f
                 {d.topSupervisors.map(([name, n]) => (
                   <li key={name}>
                     <div className="flex items-center justify-between gap-3 text-sm mb-1">
-                      <span className="truncate text-slate-700 dark:text-slate-200">{name}</span>
+                      <span className="min-w-0 break-words text-slate-700 dark:text-slate-200">{name}</span>
                       <span className="tabular-nums font-semibold text-slate-900 dark:text-white">{n}</span>
                     </div>
                     <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800"><div className="h-full rounded-full bg-violet-500" style={{ width: `${(n / maxSup) * 100}%` }} /></div>
@@ -501,7 +502,7 @@ const Dashboard: React.FC<DashboardProps> = ({ students, schedules = [], mode, f
                         <div className="text-base font-bold leading-6 tabular-nums text-slate-900 dark:text-white">{sd ? sd.getDate() : '?'}</div>
                       </div>
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-800 dark:text-slate-100 truncate">{getLocalized(ev.event)}</p>
+                        <p className="text-sm font-medium leading-snug text-slate-800 dark:text-slate-100 break-words">{getLocalized(ev.event)}</p>
                         <p className="text-xs text-slate-400">{ev.rawStartDate ? formatTH(ev.rawStartDate) : ''}{ev.rawEndDate ? ` – ${formatTH(ev.rawEndDate)}` : ''}</p>
                       </div>
                     </li>

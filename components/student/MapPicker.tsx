@@ -69,14 +69,16 @@ const MapPicker: React.FC<Props> = ({ value, onChange, onAddress, radius, extra 
   useEffect(() => {
     if (!el.current || map.current) return;
     const start = value || THAILAND;
-    const m = L.map(el.current, { center: [start.lat, start.lng], zoom: value ? 16 : 9, scrollWheelZoom: false, attributionControl: true });
+    const m = L.map(el.current, { center: [start.lat, start.lng], zoom: value ? 16 : 9, scrollWheelZoom: false, attributionControl: true, dragging: !(readOnly && L.Browser.mobile) });
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(m);
     extraLayer.current = L.layerGroup().addTo(m);
     if (!readOnly) m.on('click', (e: L.LeafletMouseEvent) => place({ lat: +e.latlng.lat.toFixed(6), lng: +e.latlng.lng.toFixed(6) }, true));
     map.current = m;
     // The map may mount inside a container that is still sizing itself
-    setTimeout(() => m.invalidateSize(), 150);
-    return () => { m.remove(); map.current = null; marker.current = null; circle.current = null; };
+    const settle = setTimeout(() => m.invalidateSize(), 150);
+    const ro = new ResizeObserver(() => { if (el.current?.offsetWidth) m.invalidateSize(); });
+    ro.observe(el.current);
+    return () => { clearTimeout(settle); ro.disconnect(); m.stop(); m.remove(); map.current = null; marker.current = null; circle.current = null; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Follow the value from outside
@@ -136,12 +138,12 @@ const MapPicker: React.FC<Props> = ({ value, onChange, onAddress, radius, extra 
     <div className="space-y-2">
       {!readOnly && (
         <div className="flex flex-col sm:flex-row gap-2">
-          <form onSubmit={search} className="flex-1 flex items-center gap-1 h-11 pl-3 pr-1 rounded-xl border border-[#e6d9c4] dark:border-white/10 bg-white dark:bg-white/[0.03]">
-            <Search size={16} className="text-[#b3a0a8] shrink-0" />
-            <input value={q} onChange={e => setQ(e.target.value)} placeholder={th ? 'ค้นหาชื่อหน่วยงานหรือที่อยู่' : 'Search a place or address'} className="flex-1 min-w-0 bg-transparent outline-none text-[14px] text-[#2a0a17] dark:text-white placeholder:text-[#b3a0a8]" />
-            <button type="submit" disabled={busy === 'search'} className="h-9 px-3 rounded-lg text-[13px] text-[#630330] dark:text-[#e8cf7a] hover:bg-[#630330]/[0.06]">{busy === 'search' ? <RefreshCw size={15} className="animate-spin" /> : (th ? 'ค้นหา' : 'Search')}</button>
+          <form onSubmit={search} className="flex-1 flex items-center gap-1 h-12 ps-3 rounded-xl border border-[#e6d9c4] dark:border-white/10 bg-white dark:bg-white/[0.03]">
+            <Search size={16} className="text-[#94808a] shrink-0" />
+            <input value={q} onChange={e => setQ(e.target.value)} placeholder={th ? 'ค้นหาชื่อสถานที่หรือที่อยู่' : 'Search a place or address'} className="flex-1 min-w-0 h-11 bg-transparent outline-none text-[16px] text-[#2a0a17] dark:text-white placeholder:text-[#94808a]" />
+            <button type="submit" disabled={busy === 'search'} className="h-11 min-w-[44px] px-3 rounded-lg text-[14.5px] text-[#630330] dark:text-[#e8cf7a] hover:bg-[#630330]/[0.06]">{busy === 'search' ? <RefreshCw size={15} className="animate-spin" /> : (th ? 'ค้นหา' : 'Search')}</button>
           </form>
-          <button type="button" onClick={gps} disabled={busy === 'gps'} className="h-11 px-4 rounded-xl border border-[#e6d9c4] dark:border-white/10 bg-white dark:bg-white/[0.03] text-[13.5px] text-[#630330] dark:text-[#e8cf7a] inline-flex items-center justify-center gap-2 hover:border-[#630330] transition">
+          <button type="button" onClick={gps} disabled={busy === 'gps'} className="h-12 px-4 rounded-xl border border-[#e6d9c4] dark:border-white/10 bg-white dark:bg-white/[0.03] text-[15px] text-[#630330] dark:text-[#e8cf7a] inline-flex items-center justify-center gap-2 hover:border-[#630330] transition">
             {busy === 'gps' ? <RefreshCw size={15} className="animate-spin" /> : <LocateFixed size={16} />}{th ? 'ใช้ตำแหน่งปัจจุบัน' : 'Use my location'}
           </button>
         </div>
@@ -151,16 +153,16 @@ const MapPicker: React.FC<Props> = ({ value, onChange, onAddress, radius, extra 
           {results.map((r, i) => (
             <li key={i}>
               <button type="button" onClick={() => { place({ lat: r.lat, lng: r.lng }, true); map.current?.setView([r.lat, r.lng], 17); setResults([]); }}
-                className="w-full text-left px-3.5 py-2.5 text-[13px] text-[#4a2a37] dark:text-slate-200 hover:bg-[#faf6ef] dark:hover:bg-white/5 flex items-start gap-2">
+                className="w-full min-h-[48px] text-start px-3.5 py-3 text-[14px] leading-snug text-[#4a2a37] dark:text-slate-200 hover:bg-[#faf6ef] dark:hover:bg-white/5 flex items-start gap-2">
                 <MapPin size={14} className="shrink-0 mt-0.5 text-[#630330] dark:text-[#e8cf7a]" /><span className="line-clamp-2">{r.name}</span>
               </button>
             </li>
           ))}
         </ul>
       )}
-      {err && <p className="text-[12px] text-rose-600 dark:text-rose-300">{err}</p>}
+      {err && <p className="text-[12.5px] text-rose-600 dark:text-rose-300">{err}</p>}
       <div ref={el} style={{ height }} className="w-full rounded-2xl overflow-hidden border border-[#efe4d2] dark:border-white/10 z-0 isolate" />
-      {!readOnly && <p className="text-[11.5px] font-light text-[#8d7480] dark:text-slate-400">{th ? 'แตะบนแผนที่เพื่อปักหมุด หรือลากหมุดเพื่อปรับตำแหน่ง' : 'Tap the map to drop a pin, or drag the pin to adjust it.'}</p>}
+      {!readOnly && <p className="text-[12.5px] text-[#7a6270] dark:text-slate-400">{th ? 'แตะบนแผนที่เพื่อปักหมุด หรือลากหมุดเพื่อปรับตำแหน่ง' : 'Tap the map to drop a pin, or drag the pin to adjust it.'}</p>}
     </div>
   );
 };

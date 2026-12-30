@@ -1,44 +1,12 @@
 
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Language, 
-  Major, 
-  StudentStatusRecord, 
-  ApplicationStatus,
-  Translation,
-  InternshipType
-} from './types';
+import { Language, Major, StudentStatusRecord, Translation } from './types';
 import LanguageSwitcher from './components/LanguageSwitcher';
 import { useFitLockup } from './useFitLockup';
-import { 
-  X, 
-  ChevronRight, 
-  Timer, 
-  LockKeyhole, 
-  Fingerprint, 
-  GraduationCap, 
-  UserCircle, 
-  AlertCircle, 
-  Activity,
-  CheckCircle2,
-  Clock,
-  ClipboardList,
-  ShieldCheck,
-  ShieldX,
-  Search,
-  Briefcase,
-  Calendar,
-  MapPin,
-  AlertTriangle,
-  Lock,
-  Check,
-  ShieldAlert,
-  RefreshCw,
-  Zap,
-  Eye,
-  EyeOff,
-  KeyRound
-} from 'lucide-react';
+import { NetError, loadSession, netText } from './studentApi';
+import { academicYearBE } from './dateUtils';
+import { device } from './store';
+import { X, ChevronRight, LockKeyhole, UserCircle, ShieldCheck, AlertTriangle, Lock, Check, ShieldAlert, RefreshCw, Eye, EyeOff, KeyRound } from 'lucide-react';
 
 interface LandingPageProps {
   lang: Language;
@@ -46,7 +14,8 @@ interface LandingPageProps {
   currentT: Translation;
   isRtl: boolean;
   onEnterDashboard: () => void;
-  onOpenStudentLogin?: () => void;
+  onStudentLogin: () => void;
+  onStudentRegister: () => void;
   onAdminLogin: (password: string) => Promise<boolean>;
   studentStatuses: StudentStatusRecord[];
   logo?: string;
@@ -62,7 +31,8 @@ const LandingPage: React.FC<LandingPageProps> = ({
   currentT, 
   isRtl, 
   onEnterDashboard, 
-  onOpenStudentLogin,
+  onStudentLogin,
+  onStudentRegister,
   onAdminLogin,
   studentStatuses,
   logo,
@@ -71,13 +41,11 @@ const LandingPage: React.FC<LandingPageProps> = ({
   sitesCount = 0,
   nextEvent = null
 }) => {
-  const [showStatusCheckModal, setShowStatusCheckModal] = useState(false);
-  const [searchStudentId, setSearchStudentId] = useState('');
-  const [foundStatuses, setFoundStatuses] = useState<StudentStatusRecord[] | null | undefined>(undefined);
-  
+  const [signedIn] = useState(() => !!loadSession()); // this device still has a student session
   const [showAdminLogin, setShowAdminLogin] = useState(false);
   const [adminPassInput, setAdminPassInput] = useState('');
   const [loginError, setLoginError] = useState(false);
+  const [loginNote, setLoginNote] = useState(''); // why sign-in failed, when it was not a wrong password
   const [loginSuccess, setLoginSuccess] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
@@ -86,31 +54,43 @@ const LandingPage: React.FC<LandingPageProps> = ({
   const [shake, setShake] = useState(false);
 
   const [failedAttempts, setFailedAttempts] = useState(() => {
-    return parseInt(localStorage.getItem('wise_failed_attempts') || '0');
+    const lockedUntil = parseInt(device.get('wise_locked_until') || '0');
+    const savedAttempts = parseInt(device.get('wise_failed_attempts') || '0');
+    if ((lockedUntil > 0 && lockedUntil <= Date.now()) || (savedAttempts >= 5 && lockedUntil <= Date.now())) {
+      device.del('wise_locked_until');
+      device.set('wise_failed_attempts', '0');
+      return 0;
+    }
+    return savedAttempts;
   });
   const [lockoutTimeLeft, setLockoutTimeLeft] = useState(() => {
-    const lockedUntil = parseInt(localStorage.getItem('wise_locked_until') || '0');
+    const lockedUntil = parseInt(device.get('wise_locked_until') || '0');
     const now = Date.now();
+    if (lockedUntil > 0 && lockedUntil <= now) {
+      device.del('wise_locked_until');
+      device.set('wise_failed_attempts', '0');
+      return 0;
+    }
     return lockedUntil > now ? Math.ceil((lockedUntil - now) / 1000) : 0;
   });
 
   const facultyName = lang === Language.TH ? 'คณะวิทยาศาสตร์และเทคโนโลยี' : lang === Language.AR ? 'كلية العلوم والتكنولوجيا' : lang === Language.MS ? 'Fakulti Sains dan Teknologi' : 'Faculty of Science and Technology';
   const universityName = lang === Language.TH ? 'มหาวิทยาลัยฟาฏอนี' : lang === Language.AR ? 'جامعة فطاني' : lang === Language.MS ? 'Universiti Fatoni' : 'Fatoni University';
   const t3 = {
-    [Language.TH]: { enter: 'เข้าสู่ระบบ', staff: 'เจ้าหน้าที่', sites: 'สถานประกอบการ', students: 'นักศึกษาปีนี้' },
-    [Language.EN]: { enter: 'Enter site', staff: 'Staff', sites: 'partner sites', students: 'students this year' },
-    [Language.AR]: { enter: 'دخول', staff: 'الموظفون', sites: 'جهة تدريب', students: 'طالب هذا العام' },
-    [Language.MS]: { enter: 'Masuk', staff: 'Kakitangan', sites: 'tempat latihan', students: 'pelajar tahun ini' },
-  }[lang] || { enter: 'เข้าสู่ระบบ', staff: 'เจ้าหน้าที่', sites: 'สถานประกอบการ', students: 'นักศึกษาปีนี้' };
+    [Language.TH]: { register: 'สมัครสมาชิก', login: 'เข้าสู่ระบบ', browse: 'ดูกำหนดการ เอกสาร และที่ฝึก โดยไม่ต้องเข้าสู่ระบบ', staff: 'เจ้าหน้าที่', sites: 'สถานประกอบการ', students: 'นักศึกษาปีนี้' },
+    [Language.EN]: { register: 'Create account', login: 'Sign in', browse: 'Browse dates, forms and sites without signing in', staff: 'Staff', sites: 'partner sites', students: 'students this year' },
+    [Language.AR]: { register: 'إنشاء حساب', login: 'تسجيل الدخول', browse: 'تصفح المواعيد والنماذج وأماكن التدريب دون تسجيل الدخول', staff: 'الموظفون', sites: 'جهة تدريب', students: 'طالب هذا العام' },
+    [Language.MS]: { register: 'Daftar akaun', login: 'Log masuk', browse: 'Lihat jadual, borang dan tempat latihan tanpa log masuk', staff: 'Kakitangan', sites: 'tempat latihan', students: 'pelajar tahun ini' },
+  }[lang] || { register: 'สมัครสมาชิก', login: 'เข้าสู่ระบบ', browse: 'ดูข้อมูลทั่วไปโดยไม่ต้องเข้าสู่ระบบ', staff: 'เจ้าหน้าที่', sites: 'สถานประกอบการ', students: 'นักศึกษาปีนี้' };
   const emblem = favicon || logo;
   const archEmblem = heroEmblem || emblem;
 
   // Rotating tagline under the heading
   const taglines = {
-    [Language.TH]: ['ค้นหาสถานประกอบการที่ใช่สำหรับคุณ', 'ดาวน์โหลดแบบฟอร์มครบในที่เดียว', 'ติดตามสถานะได้ทุกที่ ทุกเวลา'],
-    [Language.EN]: ['Find the right placement for you', 'Every form you need, in one place', 'Track your status anytime, anywhere'],
-    [Language.AR]: ['اعثر على جهة التدريب المناسبة لك', 'جميع النماذج في مكان واحد', 'تابع حالتك في أي وقت ومن أي مكان'],
-    [Language.MS]: ['Cari tempat latihan yang sesuai', 'Semua borang dalam satu tempat', 'Semak status anda bila-bila masa'],
+    [Language.TH]: ['ค้นหาสถานประกอบการที่ใช่สำหรับคุณ', 'ส่งคำร้องและแนบเอกสารจากมือถือได้เลย', 'ติดตามสถานะได้ทุกที่ ทุกเวลา'],
+    [Language.EN]: ['Find the right placement for you', 'Send your request and documents from your phone', 'Track your status anytime, anywhere'],
+    [Language.AR]: ['اعثر على جهة التدريب المناسبة لك', 'أرسل طلبك ووثائقك من هاتفك', 'تابع حالتك في أي وقت ومن أي مكان'],
+    [Language.MS]: ['Cari tempat latihan yang sesuai', 'Hantar permohonan dan dokumen dari telefon', 'Semak status anda bila-bila masa'],
   }[lang] || [];
   const [taglineIdx, setTaglineIdx] = useState(0);
   useEffect(() => {
@@ -179,59 +159,18 @@ const LandingPage: React.FC<LandingPageProps> = ({
     return () => { window.removeEventListener('mousemove', onMove); cancelAnimationFrame(raf); };
   }, []);
 
-  const isTH = lang === Language.TH;
-  const L = {
-    hint: isTH ? 'กรอกรหัสนักศึกษา แล้วกดค้นหาเพื่อดูสถานะล่าสุด' : 'Enter your student ID to see your latest status',
-    notFoundHint: isTH ? 'ตรวจสอบรหัสอีกครั้ง หรือติดต่อเจ้าหน้าที่ WISE' : 'Double-check your ID or contact WISE staff',
-    supervisor: isTH ? 'อาจารย์นิเทศ' : 'Supervisor',
-    step1: isTH ? 'ส่งข้อมูล' : 'Submitted',
-    step2: isTH ? 'จัดเตรียมเอกสาร' : 'Preparing',
-    step3: isTH ? 'ตอบรับแล้ว' : 'Accepted',
-    step3No: isTH ? 'ไม่ผ่าน' : 'Not accepted',
-  };
-
-  const openStatusCheck = () => {
-    setSearchStudentId('');
-    setFoundStatuses(undefined);
-    setShowStatusCheckModal(true);
-  };
-
-  useEffect(() => {
-    if (!showStatusCheckModal) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setShowStatusCheckModal(false); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [showStatusCheckModal]);
-
-  const initials = (name: string) => {
-    const parts = String(name || '').replace(/^(นางสาว|นาย|นาง|น\.ส\.|Mr\.?|Ms\.?|Mrs\.?)\s*/i, '').trim().split(/\s+/);
-    const first = (p?: string) => (p || '').replace(/^[เแโใไ]/, '').charAt(0);
-    return (first(parts[0]) + first(parts[1])) || '?';
-  };
-
-  const trainingProgress = (start?: string, end?: string) => {
-    const a = start ? new Date(start) : null, b = end ? new Date(end) : null;
-    if (!a || !b || isNaN(a.getTime()) || isNaN(b.getTime()) || b <= a) return null;
-    const now = new Date();
-    const day = 86400000;
-    const totalWeeks = Math.max(1, Math.ceil((b.getTime() - a.getTime()) / (7 * day)));
-    if (now < a) {
-      const days = Math.ceil((a.getTime() - now.getTime()) / day);
-      return { pct: 0, label: isTH ? `เริ่มฝึกอีก ${days} วัน` : `Starts in ${days} days` };
-    }
-    if (now > b) return { pct: 100, label: isTH ? 'ฝึกครบแล้ว' : 'Completed' };
-    const week = Math.min(totalWeeks, Math.ceil((now.getTime() - a.getTime() + 1) / (7 * day)));
-    return { pct: Math.round(((now.getTime() - a.getTime()) / (b.getTime() - a.getTime())) * 100), label: isTH ? `สัปดาห์ที่ ${week} จาก ${totalWeeks}` : `Week ${week} of ${totalWeeks}` };
-  };
-  const studentsThisYear = React.useMemo(() => {
-    const be = String(new Date().getFullYear() + 543);
-    return studentStatuses.filter(s => String(s.academicYear || '').trim() === be).length;
+  const thisYear = React.useMemo(() => {
+    const be = academicYearBE();
+    return studentStatuses.filter(s => String(s.academicYear || '').trim() === be);
   }, [studentStatuses]);
+  const studentsThisYear = thisYear.length;
+  const majorShare = ([[Major.HALAL_FOOD, '#eb6834'], [Major.DIGITAL_TECH, '#2a78d6'], [Major.INFO_TECH, '#4a3aa7'], [Major.DATA_SCIENCE, '#1baf7a']] as const)
+    .map(([m, color]) => [color, thisYear.filter(s => s.major === m).length] as const);
 
   const maxAttempts = 5;
   const lockoutDuration = 60; // seconds
   const AL = lang === Language.TH ? {
-    title: 'เข้าสู่ระบบเจ้าหน้าที่', sub: 'สำหรับผู้ดูแลระบบและอาจารย์ที่ได้รับสิทธิ์', label: 'รหัสผ่าน', placeholder: 'กรอกรหัสผ่าน',
+    title: 'เข้าสู่ระบบเจ้าหน้าที่', sub: 'สำหรับเจ้าหน้าที่ WISE และอาจารย์ที่ได้รับสิทธิ์', label: 'รหัสผ่าน', placeholder: 'กรอกรหัสผ่าน',
     show: 'แสดงรหัสผ่าน', hide: 'ซ่อนรหัสผ่าน', submit: 'เข้าสู่ระบบ', checking: 'กำลังตรวจสอบ...', entering: 'กำลังเข้าสู่ระบบ...',
     success: 'ยืนยันตัวตนสำเร็จ', successSub: 'กำลังพาไปยังหน้าจัดการ', wrong: 'รหัสผ่านไม่ถูกต้อง', caps: 'Caps Lock เปิดอยู่',
     left: (n: number) => `เหลืออีก ${n} ครั้ง`, lockedTitle: 'ระงับการเข้าสู่ระบบชั่วคราว', lockedSub: 'กรอกรหัสผิดครบ 5 ครั้ง',
@@ -261,9 +200,9 @@ const LandingPage: React.FC<LandingPageProps> = ({
         setLockoutTimeLeft(prev => {
           const next = prev - 1;
           if (next <= 0) {
-            localStorage.removeItem('wise_locked_until');
+            device.del('wise_locked_until');
             setFailedAttempts(0);
-            localStorage.setItem('wise_failed_attempts', '0');
+            device.set('wise_failed_attempts', '0');
           }
           return next;
         });
@@ -279,10 +218,14 @@ const LandingPage: React.FC<LandingPageProps> = ({
 
     setIsVerifying(true);
     setLoginError(false);
+    setLoginNote('');
     
     try {
       const success = await onAdminLogin(adminPassInput);
       if (success) {
+        setFailedAttempts(0);
+        device.del('wise_failed_attempts');
+        device.del('wise_locked_until');
         setLoginSuccess(true);
         setIsVerifying(false);
         return;
@@ -291,7 +234,7 @@ const LandingPage: React.FC<LandingPageProps> = ({
       setIsVerifying(false);
       const newAttempts = failedAttempts + 1;
       setFailedAttempts(newAttempts);
-      localStorage.setItem('wise_failed_attempts', newAttempts.toString());
+      device.set('wise_failed_attempts', newAttempts.toString());
       setLoginError(true);
       setAdminPassInput('');
       setShake(true);
@@ -299,121 +242,20 @@ const LandingPage: React.FC<LandingPageProps> = ({
 
       if (newAttempts >= maxAttempts) {
         const lockedUntil = Date.now() + (lockoutDuration * 1000);
-        localStorage.setItem('wise_locked_until', lockedUntil.toString());
+        device.set('wise_locked_until', lockedUntil.toString());
         setLockoutTimeLeft(lockoutDuration);
       }
-    } catch {
+    } catch (err: any) {
+      const th = lang === Language.TH;
+      const code = String(err?.message || '');
+      setLoginNote(
+        code === 'locked' ? (th ? 'มีการกรอกรหัสผิดหลายครั้ง กรุณารอ 10 นาทีแล้วลองใหม่' : 'Too many wrong attempts. Please try again in 10 minutes.')
+        : code === 'no_admins' ? (th ? 'ยังไม่มีรหัสผ่านในแท็บ รหัสผ่านเจ้าหน้าที่ ของ Google Sheet กรุณาเพิ่มก่อนเข้าใช้งาน' : 'The staff password tab of the Google Sheet has no password yet.')
+        : err instanceof NetError ? netText(err, th)
+        : code === 'busy' ? (th ? 'มีผู้ใช้งานพร้อมกันหลายคน กรุณาลองใหม่' : 'The system is busy. Please try again.')
+        : (th ? 'เชื่อมต่อระบบไม่ได้ กรุณาลองใหม่' : 'Could not connect. Please try again.'));
       setIsVerifying(false);
       setLoginError(true);
-    }
-  };
-
-  const handleCheckStatus = (e: React.FormEvent) => {
-    e.preventDefault();
-    const query = searchStudentId.trim();
-    if (!query) return;
-
-    const matches = studentStatuses
-      .filter(s => 
-        String(s.studentId).trim() === query || 
-        String(s.studentId).replace(/-/g, '').trim() === query.replace(/-/g, '').trim()
-      )
-      .sort((a, b) => b.lastUpdated - a.lastUpdated);
-    
-    setFoundStatuses(matches.length > 0 ? matches : null);
-  };
-
-  const getStatusInfo = (status: ApplicationStatus) => {
-    switch (status) {
-      case ApplicationStatus.PENDING: 
-        return { 
-          color: 'bg-amber-500', 
-          bg: 'bg-amber-50', 
-          text: 'text-amber-700', 
-          border: 'border-amber-200',
-          icon: <Clock size={20} className="sm:w-6 sm:h-6" />,
-          step: 1
-        };
-      case ApplicationStatus.PREPARING: 
-        return { 
-          color: 'bg-blue-500', 
-          bg: 'bg-blue-50', 
-          text: 'text-blue-700', 
-          border: 'border-blue-200',
-          icon: <ClipboardList size={20} className="sm:w-6 sm:h-6" />,
-          step: 2
-        };
-      case ApplicationStatus.ACCEPTED: 
-        return { 
-          color: 'bg-emerald-500', 
-          bg: 'bg-emerald-50', 
-          text: 'text-emerald-700', 
-          border: 'border-emerald-200',
-          icon: <ShieldCheck size={20} className="sm:w-6 sm:h-6" />,
-          step: 3
-        };
-      case ApplicationStatus.REJECTED: 
-        return { 
-          color: 'bg-rose-500', 
-          bg: 'bg-rose-50', 
-          text: 'text-rose-700', 
-          border: 'border-rose-200',
-          icon: <ShieldX size={20} className="sm:w-6 sm:h-6" />,
-          step: 3
-        };
-      default: 
-        return { 
-          color: 'bg-slate-500', 
-          bg: 'bg-slate-50', 
-          text: 'text-slate-700', 
-          border: 'border-slate-200',
-          icon: <Activity size={20} className="sm:w-6 sm:h-6" />,
-          step: 0
-        };
-    }
-  };
-
-  const getStatusLabel = (status: ApplicationStatus) => {
-    switch (status) {
-      case ApplicationStatus.PENDING: return currentT.statusPending;
-      case ApplicationStatus.PREPARING: return currentT.statusPreparing;
-      case ApplicationStatus.ACCEPTED: return currentT.statusAccepted;
-      case ApplicationStatus.REJECTED: return currentT.statusRejected;
-      default: return '';
-    }
-  };
-
-  const getInternshipTypeLabel = (type: InternshipType) => {
-    const isIntern = type === InternshipType.INTERNSHIP;
-    switch (lang) {
-      case Language.TH: return isIntern ? 'ฝึกงาน' : 'สหกิจศึกษา';
-      case Language.AR: return isIntern ? 'تدريب ميداني' : 'التعليم التعاوني';
-      case Language.MS: return isIntern ? 'Latihan Industri' : 'Pendidikan Ko-operatif';
-      default: return isIntern ? 'Internship' : 'Co-op';
-    }
-  };
-
-  const getMajorLabel = (m: Major) => {
-    switch(m) {
-      case Major.HALAL_FOOD: return currentT.halalMajor;
-      case Major.DIGITAL_TECH: return currentT.digitalMajor;
-      case Major.INFO_TECH: return currentT.infoTechMajor;
-      case Major.DATA_SCIENCE: return currentT.dataScienceMajor;
-      default: return '';
-    }
-  };
-
-  const formatDate = (dateStr?: string) => {
-    if (!dateStr) return '';
-    try {
-      const d = new Date(dateStr);
-      return d.toLocaleDateString(lang === Language.TH ? 'th-TH' : 'en-US', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      });
-    } catch (e) {
-      return dateStr;
     }
   };
 
@@ -432,31 +274,32 @@ const LandingPage: React.FC<LandingPageProps> = ({
             )}
           </span>
           <span className="min-w-0 leading-tight">
-            <span className="block truncate text-[13px] sm:text-[14px] font-medium text-[#630330]">{facultyName}</span>
+            <span className="block truncate text-[14px] font-medium text-[#630330]">{facultyName}</span>
             <span className="ar-accent hidden sm:block truncate text-[11.5px] font-light text-[#8b7380]">{universityName}</span>
           </span>
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={onOpenStudentLogin || onEnterDashboard}
-            className="shrink-0 flex items-center justify-center gap-1.5 h-10 px-3.5 sm:px-4 rounded-full bg-[#630330] text-white text-[13px] font-semibold hover:bg-[#7a0b3d] shadow-sm transition active:scale-95"
-            title={lang === Language.TH ? 'ล็อกอินนักศึกษา' : 'Student Sign In'}
+            onClick={onStudentLogin}
+            className="shrink-0 hidden sm:flex items-center justify-center gap-1.5 h-11 px-4 rounded-full bg-[#630330] text-white text-[13px] font-semibold hover:bg-[#7a0b3d] shadow-sm transition active:scale-95"
+            title={lang === Language.TH ? 'เข้าสู่ระบบนักศึกษา' : 'Student Sign In'}
           >
             <UserCircle size={16} />
-            <span>{lang === Language.TH ? 'ล็อกอินนักศึกษา' : 'Student Sign In'}</span>
+            <span>{lang === Language.TH ? 'เข้าสู่ระบบนักศึกษา' : 'Student Sign In'}</span>
           </button>
           <button
             onClick={() => { setLoginError(false); setLoginSuccess(false); setShowAdminLogin(true); }}
-            className="shrink-0 flex items-center justify-center gap-1.5 h-10 w-10 sm:w-auto sm:px-3.5 rounded-full bg-white border border-[#e5d6c0] text-[13px] font-medium text-[#630330] hover:bg-[#630330] hover:text-white hover:border-[#630330] transition"
-            title="Staff Access"
+            className="shrink-0 flex items-center justify-center gap-1.5 h-11 w-11 sm:w-auto sm:px-4 rounded-full bg-white border border-[#e5d6c0] text-[13px] font-medium text-[#630330] hover:bg-[#630330] hover:text-white hover:border-[#630330] transition"
+            title={t3.staff}
+            aria-label={t3.staff}
           >
-            <LockKeyhole size={15} />
+            <LockKeyhole size={17} />
             <span className="hidden sm:inline">{t3.staff}</span>
           </button>
         </div>
       </header>
 
-      <main className="relative z-10 mx-auto w-full max-w-[720px] lg:max-w-none lg:w-[min(1180px,calc(100%-48px))] px-[22px] sm:px-10 lg:px-0 pt-9 sm:pt-14 pb-12 lg:py-0 lg:min-h-[calc(100svh-90px)] grid lg:grid-cols-[1.1fr_0.9fr] gap-10 lg:gap-16 items-center">
+      <main className="relative z-10 mx-auto w-full max-w-[720px] lg:max-w-none lg:w-[min(1180px,calc(100%-48px))] px-[22px] sm:px-10 lg:px-0 pt-8 sm:pt-14 pb-[calc(48px+env(safe-area-inset-bottom))] lg:py-0 lg:min-h-[calc(100svh-90px)] grid lg:grid-cols-[1.1fr_0.9fr] gap-10 lg:gap-16 items-center">
         <div className="min-w-0 flex flex-col items-start">
           {/* Lockup: EN and TH lines are fitted to the exact width of the word WISE */}
           <div ref={lockupRef} className="wl-lockup" dir="ltr">
@@ -486,25 +329,41 @@ const LandingPage: React.FC<LandingPageProps> = ({
             </span>
           </div>
 
-          <div className="wise-rise mt-6 mb-5" style={{ animationDelay: '640ms' }}>
-            <LanguageSwitcher currentLang={lang} onLanguageChange={setLang} className="!bg-white !border-[#ecdfcc] shadow-[0_8px_20px_-10px_rgba(99,3,48,0.25)]" />
-          </div>
-
-          <div className="wise-rise grid grid-cols-2 gap-2.5 sm:gap-3 w-full max-w-[460px]" style={{ animationDelay: '740ms' }}>
+          {signedIn ? (
+          <button
+            onClick={onStudentLogin}
+            className="wise-rise mt-6 h-[56px] w-full max-w-[460px] rounded-2xl bg-[#630330] text-white font-medium text-[17px] flex items-center justify-center gap-2 shadow-[0_16px_34px_-14px_rgba(99,3,48,0.6)] hover:bg-[#7a0b3d] active:scale-[0.99] transition"
+            style={{ animationDelay: '640ms' }}
+          >
+            <UserCircle size={20} />{lang === Language.TH ? 'ไปที่หน้าของฉัน' : 'Go to my page'}<ChevronRight size={20} className={isRtl ? 'rotate-180' : ''} />
+          </button>
+          ) : (
+          <div className="wise-rise mt-6 grid grid-cols-2 gap-2.5 sm:gap-3 w-full max-w-[460px]" style={{ animationDelay: '640ms' }}>
             <button
-              onClick={onEnterDashboard}
-              className="group h-[52px] sm:h-14 rounded-[15px] sm:rounded-2xl bg-[#630330] text-white font-medium text-[15px] sm:text-base flex items-center justify-center gap-2 shadow-[0_16px_34px_-14px_rgba(99,3,48,0.6)] hover:bg-[#7a0b3d] hover:-translate-y-0.5 active:translate-y-0 transition"
+              onClick={onStudentRegister}
+              className="group h-[56px] rounded-2xl bg-[#630330] text-white font-medium text-[16.5px] flex items-center justify-center gap-2 shadow-[0_16px_34px_-14px_rgba(99,3,48,0.6)] hover:bg-[#7a0b3d] hover:-translate-y-0.5 active:translate-y-0 transition"
             >
-              {t3.enter}
+              {t3.register}
               <ChevronRight size={18} className={`transition-transform group-hover:translate-x-1 ${isRtl ? 'rotate-180 group-hover:-translate-x-1' : ''}`} />
             </button>
             <button
-              onClick={openStatusCheck}
-              className="wise-sheen group relative overflow-hidden h-[52px] sm:h-14 rounded-[15px] sm:rounded-2xl bg-gradient-to-b from-[#f0d78a] to-[#cfa73a] text-[#2A0114] font-medium text-[15px] sm:text-base flex items-center justify-center gap-2 shadow-[0_14px_34px_-12px_rgba(212,175,55,0.6)] hover:-translate-y-0.5 active:translate-y-0 transition"
+              onClick={onStudentLogin}
+              className="wise-sheen group relative overflow-hidden h-[56px] rounded-2xl bg-gradient-to-b from-[#f0d78a] to-[#cfa73a] text-[#2A0114] font-medium text-[16.5px] flex items-center justify-center gap-2 shadow-[0_14px_34px_-12px_rgba(212,175,55,0.6)] hover:-translate-y-0.5 active:translate-y-0 transition"
             >
-              <Search size={17} className="group-hover:scale-110 transition-transform" />
-              {currentT.checkStatus}
+              <UserCircle size={17} className="group-hover:scale-110 transition-transform" />
+              {t3.login}
             </button>
+          </div>
+          )}
+          <button
+            onClick={onEnterDashboard}
+            className="wise-rise mt-2.5 w-full max-w-[460px] min-h-[52px] px-4 py-2 rounded-2xl border border-[#e0cfb4] bg-white/60 flex items-center justify-center text-center text-[14.5px] leading-snug [text-wrap:balance] text-[#630330] hover:bg-white transition"
+            style={{ animationDelay: '720ms' }}
+          >
+            {t3.browse}
+          </button>
+          <div className="wise-rise mt-5" style={{ animationDelay: '800ms' }}>
+            <LanguageSwitcher currentLang={lang} onLanguageChange={setLang} className="!bg-white !border-[#ecdfcc] shadow-[0_8px_20px_-10px_rgba(99,3,48,0.25)]" />
           </div>
         </div>
 
@@ -538,187 +397,15 @@ const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="n">{sitesCount}</div>
                 <b className="block mt-1 text-[14px] sm:text-[14.5px] font-medium">{t3.sites}</b>
                 {studentsThisYear > 0 && <small className="ar-accent block text-[12px] text-[#8b7380] mt-0.5">{studentsThisYear} {t3.students}</small>}
-                <div className="flex gap-[3px] mt-2.5 h-1.5 rounded-full overflow-hidden">
-                  <i className="block flex-[38] bg-[#eb6834]" /><i className="block flex-[30] bg-[#2a78d6]" /><i className="block flex-[34] bg-[#4a3aa7]" /><i className="block flex-[26] bg-[#1baf7a]" />
-                </div>
+                {/* this year's students by major */}
+                {studentsThisYear > 0 && <div className="flex gap-[3px] mt-2.5 h-1.5 rounded-full overflow-hidden">
+                  {majorShare.map(([color, n]) => (n > 0 ? <i key={color} className="block" style={{ flex: n, background: color }} /> : null))}
+                </div>}
               </div>
             )}
           </div>
         </div>
       </main>
-
-      {showStatusCheckModal && (
-        <div
-          className="fixed inset-0 z-[101] flex items-end sm:items-center justify-center sm:p-6 bg-[#12000a]/80 backdrop-blur-xl wise-fade-in touch-auto"
-          onMouseDown={() => setShowStatusCheckModal(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onMouseDown={(e) => e.stopPropagation()}
-            className="wise-pop-in w-full sm:max-w-[560px] max-h-[92svh] overflow-y-auto custom-scrollbar rounded-t-[28px] sm:rounded-[28px] bg-[#2a0114]/95 border border-white/10 shadow-[0_40px_100px_-20px_rgba(0,0,0,0.8)] relative"
-          >
-            {/* Soft gold glow + pattern */}
-            <div className="pointer-events-none absolute inset-0 rounded-[inherit] overflow-hidden">
-              <div className="absolute -top-24 -right-16 w-72 h-72 rounded-full bg-[#D4AF37]/15 blur-3xl" />
-              <div className="absolute -bottom-24 -left-16 w-72 h-72 rounded-full bg-[#7A0B3D]/60 blur-3xl" />
-            </div>
-
-            <div className="relative p-5 sm:p-8">
-              <div className="flex items-start gap-3 sm:gap-4 mb-5 sm:mb-6">
-                <div className="w-11 h-11 sm:w-12 sm:h-12 shrink-0 rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/30 text-[#E8CF7A] flex items-center justify-center">
-                  <Timer size={22} />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <h3 className="text-lg sm:text-xl font-bold text-white leading-tight">{currentT.statusTitle}</h3>
-                  <p className="text-[13px] text-white/55 mt-0.5">{currentT.statusCheckPrompt}</p>
-                </div>
-                <button onClick={() => setShowStatusCheckModal(false)} className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 transition" aria-label="close">
-                  <X size={18} />
-                </button>
-              </div>
-
-              <form onSubmit={handleCheckStatus} className="flex items-center gap-2 p-1.5 rounded-2xl bg-white shadow-[0_20px_50px_-15px_rgba(0,0,0,0.6)]">
-                <UserCircle size={20} className="ml-2.5 text-slate-300 shrink-0" />
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder={currentT.studentIdPlaceholder}
-                  value={searchStudentId}
-                  onChange={e => { setSearchStudentId(e.target.value); if (foundStatuses === null) setFoundStatuses(undefined); }}
-                  className="flex-1 min-w-0 h-11 sm:h-12 bg-transparent outline-none text-[15px] sm:text-base font-semibold text-[#2a0114] placeholder:text-slate-400 placeholder:font-normal"
-                  autoFocus
-                />
-                {searchStudentId && (
-                  <button type="button" onClick={() => { setSearchStudentId(''); setFoundStatuses(undefined); }} className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100" aria-label="clear">
-                    <X size={15} />
-                  </button>
-                )}
-                <button type="submit" className="h-11 sm:h-12 px-4 sm:px-5 rounded-xl bg-[#630330] hover:bg-[#7a0b3d] text-white text-sm font-semibold flex items-center gap-2 transition active:scale-[0.97]">
-                  <Search size={16} /> <span className="hidden min-[380px]:inline">{currentT.searchButton}</span>
-                </button>
-              </form>
-
-              <div className="mt-5 sm:mt-6 space-y-3">
-                {foundStatuses === undefined ? (
-                  <div className="flex items-center gap-3 px-4 py-4 rounded-2xl border border-dashed border-white/15 text-white/50 text-[13px]">
-                    <Fingerprint size={20} className="text-[#D4AF37]/70 shrink-0" />
-                    {L.hint}
-                  </div>
-                ) : foundStatuses === null ? (
-                  <div className="wise-pop-in flex items-start gap-3 px-4 py-4 rounded-2xl bg-rose-500/10 border border-rose-400/25 text-rose-200">
-                    <AlertCircle size={20} className="shrink-0 mt-0.5" />
-                    <div>
-                      <p className="text-sm font-semibold">{currentT.noStatusFound}</p>
-                      <p className="text-[12px] text-rose-200/70 mt-0.5">{L.notFoundHint}</p>
-                    </div>
-                  </div>
-                ) : (
-                  foundStatuses.map((record, i) => {
-                    const info = getStatusInfo(record.status);
-                    const rejected = record.status === ApplicationStatus.REJECTED;
-                    const progress = trainingProgress(record.startDate, record.endDate);
-                    const steps = rejected ? [L.step1, L.step2, L.step3No] : [L.step1, L.step2, L.step3];
-                    return (
-                      <div key={record.id} className="wise-pop-in rounded-[22px] bg-white text-[#1a0a10] p-4 sm:p-5 shadow-[0_24px_50px_-20px_rgba(0,0,0,0.6)]" style={{ animationDelay: `${i * 80}ms` }}>
-                        {/* Header */}
-                        <div className="flex items-start gap-3">
-                          <div className="w-12 h-12 shrink-0 rounded-2xl bg-[#630330]/[0.07] text-[#630330] flex items-center justify-center text-[15px] font-bold">
-                            {initials(record.name)}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <h4 className="font-bold text-[15px] sm:text-base leading-snug break-words">{record.name}</h4>
-                            <p className="text-[12px] text-slate-500 mt-0.5 flex flex-wrap gap-x-2">
-                              <span className="font-mono">{record.studentId}</span>
-                              <span className="text-slate-300">·</span>
-                              <span>{getMajorLabel(record.major)}</span>
-                            </p>
-                          </div>
-                        </div>
-                        <div className={`mt-3 flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] font-semibold ${info.bg} ${info.text}`}>
-                          <span className={`w-2 h-2 rounded-full shrink-0 ${info.color}`} />
-                          <span className="min-w-0">{getStatusLabel(record.status)}</span>
-                        </div>
-
-                        {/* Stepper */}
-                        <div className="mt-5 grid grid-cols-3 gap-1.5">
-                          {steps.map((label, idx) => {
-                            const reached = info.step >= idx + 1;
-                            const color = rejected && idx === 2 ? 'bg-rose-500' : 'bg-[#630330]';
-                            return (
-                              <div key={idx} className="min-w-0">
-                                <div className={`h-1.5 rounded-full ${reached ? color : 'bg-slate-100'} transition-colors`} />
-                                <p className={`mt-1.5 text-[10.5px] sm:text-[11px] leading-tight truncate ${reached ? 'text-slate-700 font-medium' : 'text-slate-400'}`}>{label}</p>
-                              </div>
-                            );
-                          })}
-                        </div>
-
-                        {/* Placement details */}
-                        {(record.location || record.position || record.supervisor) && (
-                          <div className="mt-4 rounded-2xl bg-slate-50 divide-y divide-slate-100">
-                            {record.location && (
-                              <div className="flex items-center gap-3 px-3.5 py-2.5 text-[13px]">
-                                <MapPin size={15} className="text-[#630330]/60 shrink-0" />
-                                <span className="min-w-0 truncate font-medium">{record.location}</span>
-                                <span className="ml-auto shrink-0 text-[11px] text-slate-400">{getInternshipTypeLabel(record.internshipType)}</span>
-                              </div>
-                            )}
-                            {record.position && (
-                              <div className="flex items-center gap-3 px-3.5 py-2.5 text-[13px]">
-                                <Briefcase size={15} className="text-[#630330]/60 shrink-0" />
-                                <span className="min-w-0 truncate">{record.position}</span>
-                              </div>
-                            )}
-                            {record.supervisor && (
-                              <div className="flex items-center gap-3 px-3.5 py-2.5 text-[13px]">
-                                <UserCircle size={15} className="text-[#630330]/60 shrink-0" />
-                                <span className="text-slate-500 shrink-0">{L.supervisor}</span>
-                                <span className="min-w-0 truncate font-medium ml-auto">{record.supervisor}</span>
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        {/* Training period progress */}
-                        {record.startDate && record.endDate && progress && (
-                          <div className="mt-4">
-                            <div className="flex items-center justify-between text-[12px] text-slate-500">
-                              <span className="font-medium text-slate-700">{progress.label}</span>
-                              <span>{formatDate(record.startDate)} – {formatDate(record.endDate)}</span>
-                            </div>
-                            <div className="mt-2 h-2 rounded-full bg-slate-100 overflow-hidden">
-                              <div className="h-full rounded-full bg-gradient-to-r from-[#630330] to-[#a3174f] wise-grow" style={{ width: `${progress.pct}%` }} />
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-                          <span className="inline-flex items-center gap-1.5"><Activity size={12} /> {currentT.lastUpdated} {new Date(record.lastUpdated).toLocaleDateString(lang === Language.TH ? 'th-TH' : 'en-US', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
-                          {record.remarks && <span className="text-rose-500 truncate max-w-full">{record.remarks}</span>}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowStatusCheckModal(false);
-                            if (onOpenStudentLogin) onOpenStudentLogin();
-                            else onEnterDashboard();
-                          }}
-                          className="mt-3 w-full h-10 rounded-xl bg-[#630330] hover:bg-[#7a0b3d] text-white text-[13px] font-semibold flex items-center justify-center gap-2 transition shadow-sm active:scale-[0.98]"
-                        >
-                          <UserCircle size={16} />
-                          <span>{lang === Language.TH ? 'เข้าสู่ระบบนักศึกษา' : 'Sign in as student'}</span>
-                        </button>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {showAdminLogin && (
         <div
@@ -750,7 +437,7 @@ const LandingPage: React.FC<LandingPageProps> = ({
                     {loginSuccess ? AL.successSub : lockoutTimeLeft > 0 ? AL.lockedSub : AL.sub}
                   </p>
                 </div>
-                <button onClick={() => setShowAdminLogin(false)} disabled={isVerifying || loginSuccess} className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 transition disabled:opacity-30" aria-label="close">
+                <button onClick={() => setShowAdminLogin(false)} disabled={isVerifying || loginSuccess} className="w-11 h-11 -me-1.5 -mt-1 shrink-0 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 transition disabled:opacity-30" aria-label="close">
                   <X size={18} />
                 </button>
               </div>
@@ -784,14 +471,14 @@ const LandingPage: React.FC<LandingPageProps> = ({
                         onKeyDown={e => setCapsOn(e.getModifierState && e.getModifierState('CapsLock'))}
                         className="flex-1 min-w-0 h-11 sm:h-12 px-1 bg-transparent outline-none text-base font-semibold text-[#2a0114] placeholder:text-slate-400 placeholder:font-normal disabled:opacity-60"
                       />
-                      <button type="button" onClick={() => setShowPass(v => !v)} className="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition" aria-label={showPass ? AL.hide : AL.show} title={showPass ? AL.hide : AL.show}>
+                      <button type="button" onClick={() => setShowPass(v => !v)} className="w-11 h-11 shrink-0 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-700 hover:bg-slate-100 transition" aria-label={showPass ? AL.hide : AL.show} title={showPass ? AL.hide : AL.show}>
                         {showPass ? <EyeOff size={17} /> : <Eye size={17} />}
                       </button>
                     </div>
 
                     <div className="min-h-[20px] mt-2 text-[12px]">
                       {loginError ? (
-                        <p className="flex items-center gap-1.5 text-rose-300"><ShieldAlert size={14} /> {AL.wrong} {AL.left(maxAttempts - failedAttempts)}</p>
+                        <p className="flex items-center gap-1.5 text-rose-300"><ShieldAlert size={14} /> {loginNote || `${AL.wrong} ${AL.left(maxAttempts - failedAttempts)}`}</p>
                       ) : capsOn ? (
                         <p className="flex items-center gap-1.5 text-amber-300"><AlertTriangle size={14} /> {AL.caps}</p>
                       ) : failedAttempts > 0 ? (

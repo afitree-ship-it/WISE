@@ -1,56 +1,17 @@
 
 <!DOCTYPE html>
-<html lang="en">
+<html lang="th">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#630330">
+  <meta name="description" content="ระบบฝึกงานและสหกิจศึกษา คณะวิทยาศาสตร์และเทคโนโลยี มหาวิทยาลัยฟาฏอนี ส่งคำร้อง ลงเวลา เขียนบันทึกการฝึก และดาวน์โหลดเอกสาร">
+  <meta name="apple-mobile-web-app-title" content="WISE">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
   <title>WISE - Work Integrated Science Education Unit</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Plus Jakarta Sans', 'Anuphan', 'Cairo', 'sans-serif'],
-          },
-          animation: {
-            'ring-expand': 'ring-expand 1s cubic-bezier(0, 0, 0.2, 1) infinite',
-            'flow-line': 'flow-line 3s linear infinite',
-            'navbar-wave': 'move-wave 22s linear infinite',
-            'navbar-wave-slow': 'move-wave 30s linear infinite',
-            'scan-line': 'scan 8s linear infinite',
-            'pulse-soft': 'pulse-soft 4s ease-in-out infinite',
-            'loading-bar': 'loading-bar 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite',
-            'spin-reverse': 'spin-reverse 1s linear infinite',
-          },
-          keyframes: {
-            'spin-reverse': {
-              'from': { transform: 'rotate(360deg)' },
-              'to': { transform: 'rotate(0deg)' }
-            },
-            'loading-bar': {
-              '0%': { left: '-40%', width: '40%' },
-              '100%': { left: '100%', width: '40%' }
-            },
-            'flow-line': {
-              '0%': { 'background-position': '0% 50%' },
-              '100%': { 'background-position': '200% 50%' },
-            },
-            'scan': {
-              '0%': { transform: 'translateX(-100%)' },
-              '100%': { transform: 'translateX(300%)' }
-            },
-            'pulse-soft': {
-              '0%, 100%': { opacity: 0.3, transform: 'scale(1)' },
-              '50%': { opacity: 0.8, transform: 'scale(1.1)' }
-            }
-          }
-        },
-      },
-    }
-  </script>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Anuphan:wght@400;500;600;700&family=Kanit:wght@300;400;500;600&family=Cairo:wght@400;500;600;700;800&family=Amiri:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
   <style>
     :root {
       --mangosteen-deep: #2A0114;
@@ -117,8 +78,8 @@
     /* Stacked (phone/tablet/short screens): the left block sits on the page background, so no seam */
     .wp-left-pattern { display: none; }
     .wp-tabs-stuck { background: color-mix(in srgb, var(--wp-bg) 82%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent); mask-image: linear-gradient(to bottom, #000 78%, transparent); }
-    .dark .wp-left .wl-wise { color: #fff; }
-    .dark .wp-left .wl-th { color: #e8cf7a; }
+    .dark .wp .wl-wise { color: #fff; }
+    .dark .wp .wl-th { color: #e8cf7a; }
     .wl-wise.wp-wise { font-size: clamp(78px, 7.6vw, 124px); }
     /* Left half always stays put on desktop (also when the page is zoomed in, which shrinks the viewport height).
        WISE and the arch shrink on short screens; if it still does not fit, the left half scrolls on its own. */
@@ -147,6 +108,15 @@
       .wp-left .wp-arch-in { padding-top: 22px; padding-bottom: 12px; }
       .wp-left .wp-arch-num { font-size: 34px; }
     }    @media (max-width: 1023px) { .wl-wise.wp-wise { font-size: clamp(76px, 20vw, 110px); } }
+    /* Tablet held sideways: name on one side, next deadline on the other */
+    @media (min-width: 880px) {
+      .wp .wp-home { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: 1fr auto auto 1fr; column-gap: 40px; padding: 18px 0 6px; }
+      .wp .wp-home .wp-lockup { margin-top: 0; align-self: end; }
+      .wp .wp-home .wp-heading, .wp .wp-home .wp-stats { grid-column: 1; }
+      .wp .wp-home .wp-stats { align-self: start; }
+      .wp .wp-home .wp-arch { grid-column: 2; grid-row: 1 / -1; margin-top: 0; height: 330px; max-width: none; }
+    }
+    .wp textarea { field-sizing: content; }
     .rtl .wp { font-family: 'Cairo', 'Kanit', 'Plus Jakarta Sans', sans-serif; }
     /* Background: faint star pattern, brighter around the cursor, water ripple on click */
     .wl-bg { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
@@ -176,6 +146,77 @@
     @media (prefers-reduced-motion: reduce) {
       .wl-seal svg, .wl-float, .wl-arch::after, .wl-rule { animation: none !important; }
     }
+    /* ---- Liquid glass bottom bar (components/GlassTabBar.tsx). Style after github.com/Kyant0/AndroidLiquidGlass ---- */
+    :root { --lg-tint: rgba(255,252,247,.7); --lg-ink: #3d1c2a; --lg-accent: #630330; --lg-bubble: rgba(99,3,48,.11); --lg-rim: rgba(255,255,255,.95); --lg-rim-2: rgba(255,255,255,.35); --lg-shadow: 0 14px 34px -10px rgba(60,6,30,.38), 0 2px 8px rgba(60,6,30,.10); --lg-solid: #fffdf9; }
+    .dark { --lg-tint: rgba(34,16,25,.78); --lg-ink: #efe3e8; --lg-accent: #f0d78a; --lg-bubble: rgba(255,255,255,.13); --lg-rim: rgba(255,255,255,.42); --lg-rim-2: rgba(255,255,255,.12); --lg-shadow: 0 14px 34px -10px rgba(0,0,0,.7), 0 2px 8px rgba(0,0,0,.3); --lg-solid: #22101a; }
+    .lg-bar { position: fixed; z-index: 90; left: 0; right: 0; bottom: max(12px, calc(env(safe-area-inset-bottom) - 6px)); display: flex; justify-content: center; padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); pointer-events: none; transition: transform .28s cubic-bezier(.2,.8,.2,1), opacity .2s; }
+    .lg-bar[data-off] { transform: translateY(140%); opacity: 0; }
+    .lg-shell { position: relative; width: 100%; max-width: 440px; height: 66px; border-radius: 33px; pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; box-shadow: var(--lg-shadow); }
+    .lg-shell[data-wide] { max-width: 640px; }
+    .lg-glass { position: absolute; inset: 0; border-radius: inherit; background: var(--lg-tint); -webkit-backdrop-filter: blur(16px) saturate(1.8); backdrop-filter: blur(16px) saturate(1.8); }
+    .lg-glass::after, .lg-bubble-rim { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1px; background: linear-gradient(155deg, var(--lg-rim), var(--lg-rim-2) 38%, transparent 55%, var(--lg-rim-2) 78%, var(--lg-rim)); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); pointer-events: none; }
+    .lg-glow-clip { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
+    .lg-glow { position: absolute; left: 5px; top: 50%; width: 0; height: 0; opacity: 0; }
+    .lg-glow::after { content: ''; position: absolute; width: 190px; height: 190px; left: -95px; top: -95px; border-radius: 50%; background: radial-gradient(circle, rgba(255,255,255,.6), transparent 65%); }
+    .dark .lg-glow::after { background: radial-gradient(circle, rgba(255,255,255,.2), transparent 65%); }
+    .lg-row, .lg-copy { position: absolute; top: 5px; bottom: 5px; display: flex; }
+    .lg-row { left: 5px; right: 5px; color: var(--lg-ink); }
+    .lg-tab { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0 2px; border-radius: 28px; font-family: 'Kanit', 'Plus Jakarta Sans', 'Cairo', sans-serif; }
+    .lg-tab:focus-visible { outline: 2px solid var(--lg-accent); outline-offset: -2px; }
+    .lg-icon { position: relative; display: flex; }
+    .lg-icon svg { width: 23px; height: 23px; stroke-width: 1.9; }
+    .lg-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; line-height: 1.45; font-weight: 400; }
+    .lg-badge { position: absolute; top: -5px; inset-inline-start: 13px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #c4193f; color: #fff; font: 600 10.5px/17px 'Plus Jakarta Sans', sans-serif; text-align: center; box-shadow: 0 0 0 1.5px rgba(255,255,255,.85); }
+    .lg-bubble { --p: 0; position: absolute; left: 5px; top: 5px; bottom: 5px; border-radius: 28px; pointer-events: none; will-change: transform; }
+    .lg-bubble-glass { position: absolute; inset: 0; border-radius: inherit; background: var(--lg-bubble); }
+    .lg-bubble-glass::after { content: ''; position: absolute; inset: 0; border-radius: inherit; opacity: var(--p); box-shadow: 0 10px 22px -8px rgba(40,4,20,.35), inset 0 2px 6px rgba(255,255,255,.55), inset 0 -3px 8px rgba(60,6,30,.14); }
+    .lg-bubble-in { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; }
+    .lg-copy { left: 0; top: 0; bottom: 0; color: var(--lg-accent); }
+    .lg-copy .lg-label { font-weight: 500; }
+    .lg-bubble-rim { opacity: calc(.25 + .75 * var(--p)); }
+    .lg-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+    /* Space so the last item on a page is never under the bar */
+    .lg-space { padding-bottom: calc(104px + env(safe-area-inset-bottom)); }
+    @media (max-width: 359px) { .lg-label { font-size: 10.5px; } .lg-bar { padding-inline: 8px; } }
+    /* Phones held sideways: icon beside the text, and a lower bar */
+    @media (max-height: 480px) and (orientation: landscape) { .lg-shell { height: 54px; border-radius: 27px; max-width: 580px; } .lg-tab { flex-direction: row; gap: 6px; } .lg-icon:has(.lg-badge) { margin-inline-end: 9px; } .lg-icon svg { width: 20px; height: 20px; } .lg-space { padding-bottom: 84px; } }
+    @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { .lg-glass { background: var(--lg-solid); } .lg-glow { display: none; } }
+    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .lg-glass { background: var(--lg-solid); } }
+
+    /* ---- Staff screens on phones and tablets: larger text and targets, room for the bottom bar ---- */
+    .wa { --bar: 0px; }
+    @media (max-width: 1023px), (pointer: coarse) {
+      .wa { --bar: calc(74px + env(safe-area-inset-bottom)); }
+      .wa input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=color]):not([type=range]), .wa select, .wa textarea { font-size: 16px; min-height: 44px; }
+      .wa input[type=checkbox], .wa input[type=radio] { width: 20px; height: 20px; }
+      .wa .wa-btn, .wa .wa-seg, .wa button:is(.h-7, .h-8, .h-9, .h-10) { min-height: 44px; font-size: 14px; }
+      .wa .wa-icon, .wa button:is(.w-7, .w-8, .w-9) { min-width: 44px; min-height: 44px; }
+      .wa .wa-box { height: auto; min-height: 46px; }
+      .wa .wa-step { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+      .wa .wa-seg { min-width: 44px; }
+      .wa .wise-check { flex-shrink: 0; margin: 2px; }
+      .wa .text-xs { font-size: 13px; line-height: 1.5; }
+      .wa :is([class~="text-[10px]"], [class~="text-[11px]"], [class~="text-[11.5px]"]) { font-size: 12.5px; line-height: 1.45; }
+    }
+
+    /* ---- Sheet that slides up from the bottom (components/GlassSheet.tsx) ---- */
+    .gs-back { position: fixed; inset: 0; z-index: 200; display: flex; align-items: flex-end; justify-content: center; background: rgba(30,2,15,.42); opacity: 0; transition: opacity .2s ease; pointer-events: none; }
+    .gs-back[data-open] { opacity: 1; pointer-events: auto; animation: wise-fade .2s ease-out; }
+    .gs-box { width: 100%; max-width: 520px; max-height: min(88dvh, 760px); display: flex; flex-direction: column; border-radius: 30px 30px 0 0; background: rgba(255,253,249,.93); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); box-shadow: 0 -20px 60px -20px rgba(42,1,20,.5), inset 0 1px 0 rgba(255,255,255,.9); color: #2a0a17; outline: none; transform: translateY(100%); transition: transform .24s cubic-bezier(.2,.8,.2,1); font-family: 'Kanit', 'Plus Jakarta Sans', 'Cairo', sans-serif; }
+    .gs-back[data-open] .gs-box { transform: none; animation: gs-up .34s cubic-bezier(.2,.9,.25,1); }
+    .dark .gs-box { background: rgba(30,14,22,.94); color: #f4e9ee; box-shadow: 0 -20px 60px -20px #000, inset 0 1px 0 rgba(255,255,255,.14); }
+    .gs-head { position: relative; display: flex; align-items: center; justify-content: space-between; padding: 20px 12px 6px 22px; touch-action: none; }
+    .gs-grip { position: absolute; top: 9px; left: 50%; width: 40px; height: 5px; margin-left: -20px; border-radius: 3px; background: rgba(99,3,48,.2); }
+    .dark .gs-grip { background: rgba(255,255,255,.25); }
+    .gs-title { font-size: 18px; font-weight: 500; }
+    .gs-x { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: inherit; opacity: .7; }
+    .gs-body { overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px calc(18px + env(safe-area-inset-bottom)); }
+    @keyframes gs-up { from { transform: translateY(100%); } to { transform: none; } }
+    @media (min-width: 640px) { .gs-box { margin-bottom: max(14px, env(safe-area-inset-bottom)); border-radius: 30px; } .gs-body { padding-bottom: 20px; } }
+    @media (prefers-reduced-motion: reduce) { .lg-bar, .gs-box, .gs-back { transition: none; animation: none !important; } }
+    /* A tablet or phone held sideways: keep content clear of the notch */
+    body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+
     /* Ultra-Luxe Hi-Tech Navbar */
     .navbar-luxe-container {
       background: linear-gradient(165deg, #4A011A 0%, #2A0114 100%);
@@ -462,19 +503,6 @@
       stroke-width: 2;
     }
   </style>
-<script type="importmap">
-{
-  "imports": {
-    "react": "https://esm.sh/react@^19.2.3",
-    "react-dom/": "https://esm.sh/react-dom@^19.2.3/",
-    "react/": "https://esm.sh/react@^19.2.3/",
-    "lucide-react": "https://esm.sh/lucide-react@^0.562.0",
-    "vite": "https://esm.sh/vite@^7.3.1",
-    "@vitejs/plugin-react": "https://esm.sh/@vitejs/plugin-react@^5.1.2",
-    "@google/genai": "https://esm.sh/@google/genai@^1.35.0"
-  }
-}
-</script>
 </head>
 <body class="text-slate-800 min-h-screen">
   <div id="root"></div>

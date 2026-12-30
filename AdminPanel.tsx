@@ -16,6 +16,7 @@ import {
 } from './types';
 import { translateTexts, localizeDate, sameInAll, isUntranslated, Localized4 } from "./translate";
 import { localize } from './localize';
+import { TERMS } from './constants';
 import { ShareLinkModal } from './components/ShareLinkModal';
 import PdfBatchUpload, { BatchItem, screenFiles, uploadErrorText, CATEGORY_LABEL } from './components/admin/PdfBatchUpload';
 import { uploadPdf, dragHasFiles, MAX_PDF_MB } from './uploads';
@@ -81,8 +82,13 @@ import { processImage } from './imageUtils';
 import ChecklistEditor from './components/admin/ChecklistEditor';
 import EvalCriteriaEditor from './components/admin/EvalCriteriaEditor';
 import StudentRecordsModal from './components/admin/StudentRecordsModal';
+import InboxTab from './components/admin/InboxTab';
+import GlassTabBar from './components/GlassTabBar';
+import GlassSheet from './components/GlassSheet';
+import { useTouchLayout, useWide } from './useTouchLayout';
+import { adminCall, netText } from './studentApi';
 import { LockMap, FieldLock, getEditorName, setEditorName } from './liveSync';
-import { formatDateBE } from './dateUtils';
+import { academicYearBE, formatDateBE } from './dateUtils';
 import { exportToExcel, exportToWord, exportToPDF } from './exportUtils';
 import {
   inputCls,
@@ -114,6 +120,23 @@ import {
   StudentIdCopy,
 } from './components/admin/ui';
 
+/** One staff password: whose it is, never the password itself. */
+export interface AdminAccount { id: string; name: string; row: number; mine: boolean }
+export interface SaveResult { ok: boolean; message: string; data?: any; error?: unknown }
+export type SaveShared = (
+  type: 'studentStatuses' | 'sites' | 'forms' | 'schedules' | 'admins' | 'settings',
+  action: 'add' | 'update' | 'delete' | 'reorder' | '',
+  payload: { items?: any[]; item?: any; order?: string[]; data?: { key: string; value: string }[] },
+) => Promise<SaveResult>;
+
+const SAVE_ERR: Record<string, string> = {
+  not_found: 'รายการนี้ถูกลบไปแล้ว โหลดข้อมูลล่าสุดให้แล้ว', busy: 'มีผู้บันทึกพร้อมกันหลายคน กรุณาลองใหม่',
+  too_long: 'ข้อความยาวเกินไป กรุณาย่อให้สั้นลง', setting_too_long: 'รูปหรือข้อความใหญ่เกินไป กรุณาใช้รูปที่เล็กลง',
+  password_format: 'รหัสผ่านต้องมีอย่างน้อย 8 ตัว', password_weak: 'รหัสผ่านนี้เดาง่ายเกินไป กรุณาตั้งใหม่', password_used: 'มีรหัสผ่านนี้อยู่แล้ว',
+  last_admin: 'ต้องมีรหัสผ่านอย่างน้อย 1 รหัส',
+};
+const saveError = (r: SaveResult) => SAVE_ERR[r.message] || (r.message === 'network' ? `ยังไม่ได้บันทึก ${netText(r.error)}` : 'บันทึกไม่สำเร็จ กรุณาลองใหม่');
+
 interface AdminPanelProps {
   sites: InternshipSite[];
   setSites: React.Dispatch<React.SetStateAction<InternshipSite[]>>;
@@ -125,22 +148,24 @@ interface AdminPanelProps {
   setForms: React.Dispatch<React.SetStateAction<DocumentForm[]>>;
   currentT: Translation;
   lang: Language;
-  adminPasswords: string[];
-  setAdminPasswords: React.Dispatch<React.SetStateAction<string[]>>;
+  admins: AdminAccount[];
+  setAdmins: React.Dispatch<React.SetStateAction<AdminAccount[]>>;
+  /** false = the last load from the server failed */
+  online: boolean | null;
   fetchFromSheets: () => Promise<void>;
-  syncToSheets: (type: string, data: any[], action?: 'all' | 'add' | 'update' | 'delete', item?: any) => Promise<void>;
+  saveShared: SaveShared;
   isLoading: boolean;
   isSyncing: boolean;
   lastSync: number | null;
   siteSettings: SiteSettings;
-  onSaveSiteSettings: (s: SiteSettings) => Promise<void>;
+  onSaveSiteSettings: (s: SiteSettings) => Promise<SaveResult>;
   backendLive: boolean | null;
   liveLocks: LockMap;
   setLiveActive: (active: boolean) => void;
   onSupervisorChange: SupervisorSaveFn;
 }
 
-type AdminTab = 'overview' | 'students' | 'sites' | 'schedule' | 'forms' | 'admins' | 'settings';
+type AdminTab = 'overview' | 'accounts' | 'requests' | 'students' | 'sites' | 'schedule' | 'forms' | 'admins' | 'settings';
 type DeleteTarget = { id: string, type: 'student' | 'site' | 'schedule' | 'form' | 'admin', label?: string };
 
 const SelectChevron = () => (
@@ -163,10 +188,11 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
   setSchedules,
   forms,
   setForms,
-  adminPasswords,
-  setAdminPasswords,
+  admins,
+  setAdmins,
+  online,
   fetchFromSheets,
-  syncToSheets,
+  saveShared,
   isLoading,
   isSyncing,
   lastSync,
@@ -177,8 +203,15 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
   setLiveActive,
   onSupervisorChange,
 }) => {
-  const currentYearBE = useMemo(() => (new Date().getFullYear() + 543).toString(), []);
+  const currentYearBE = useMemo(() => academicYearBE(), []);
   const [adminActiveTab, setAdminActiveTab] = useState<AdminTab>('overview');
+  // Waiting accounts and requests, shown as counts in the menu
+  const [pending, setPending] = useState({ accounts: 0, requests: 0 });
+  useEffect(() => {
+    adminCall('inbox').then(r => {
+      if (r?.status === 'success' && Array.isArray(r.accounts)) setPending({ accounts: r.accounts.filter((a: any) => a.status === 'pending').length, requests: r.requests.filter((q: any) => q.status === 'submitted').length });
+    }).catch(() => {});
+  }, []);
 
   // Local UI States
   const [adminStudentSearch, setAdminStudentSearch] = useState('');
@@ -191,7 +224,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
   const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
   const [showBulkStatusModal, setShowBulkStatusModal] = useState(false);
   const [studentViewMode, setStudentViewMode] = useState<'table' | 'cards'>(() =>
-    typeof window !== 'undefined' && window.innerWidth < 768 ? 'cards' : 'table'
+    typeof window !== 'undefined' && window.innerWidth < 1024 ? 'cards' : 'table'
   );
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -201,8 +234,10 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
   const notify = useCallback((message: string, kind: ToastKind = 'success') => {
     const id = Date.now() + Math.random();
     setToasts(prev => [...prev.slice(-2), { id, kind, message }]);
-    setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 3200);
+    setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), kind === 'error' ? 7000 : 3200);
   }, []);
+  /** Says "saved" only once it really is. */
+  const report = (r: SaveResult, done: string) => { if (r.message !== 'unauthorized') notify(r.ok ? done : saveError(r), r.ok ? 'success' : 'error'); return r.ok; };
 
   // Calculate stats scoped to active Year, Term, and Major filters to guarantee exact count match
   const scopedStudentsForStats = useMemo(() => {
@@ -222,7 +257,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
   const isType = (s: StudentStatusRecord, t: InternshipType) => (s.internshipType === InternshipType.COOP ? InternshipType.COOP : InternshipType.INTERNSHIP) === t;
   // Internship / co-op cards use the same year/term/major scope, before the type filter
   const typeStats = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = toISO(new Date());
     return TYPE_LIST.map(t => {
       const list = scopedStudentsForStats.filter(s => isType(s, t));
       return {
@@ -285,6 +320,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
   const [editingForm, setEditingForm] = useState<DocumentForm | null>(null);
   const [showAdminPasswordModal, setShowAdminPasswordModal] = useState(false);
   const [newAdminPass, setNewAdminPass] = useState('');
+  const [newAdminName, setNewAdminName] = useState('');
 
   // Report Modal States
   const [showReportModal, setShowReportModal] = useState(false);
@@ -303,6 +339,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
   // Validation State
   const [statusError, setStatusError] = useState<string | null>(null);
   const [isForceSaveVisible, setIsForceSaveVisible] = useState(false);
+  const [savingStatus, setSavingStatus] = useState(false);
 
   // File Upload States
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -318,6 +355,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
 
   // Custom Delete Modal State
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [itemToDelete, setItemToDelete] = useState<DeleteTarget | null>(null);
   const [summaryFilter, setSummaryFilter] = useState({
@@ -387,7 +425,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
       const res = await translateTexts(Object.fromEntries(chunk.map(j => [j.key, j.th])));
       if (!res) {
         setBulkTr(null);
-        notify('ยังแปลภาษาอัตโนมัติไม่ได้ กรุณาอัปเดต code.gs แล้ว Deploy ใหม่', 'error');
+        notify('แปลภาษาอัตโนมัติไม่ได้ในขณะนี้ กรุณาลองใหม่ภายหลัง', 'error');
         return;
       }
       Object.assign(results, res);
@@ -410,11 +448,17 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
     const nextSchedules = apply('schedules', schedules);
     const nextForms = apply('forms', forms);
     const nextSites = apply('sites', sites);
-    setSchedules(nextSchedules); setForms(nextForms); setSites(nextSites);
-    await syncToSheets('schedules', nextSchedules, 'all');
-    await syncToSheets('forms', nextForms, 'all');
-    await syncToSheets('sites', nextSites, 'all');
+    let failed: SaveResult | null = null;
+    const saveChanged = async (type: 'schedules' | 'forms' | 'sites', before: any[], after: any[]) => {
+      const items = after.filter((x, i) => x !== before[i]);
+      for (let i = 0; i < items.length && !failed; i += 40) { const r = await saveShared(type, 'update', { items: items.slice(i, i + 40) }); if (!r.ok) failed = r; }
+    };
+    await saveChanged('schedules', schedules, nextSchedules);
+    await saveChanged('forms', forms, nextForms);
+    await saveChanged('sites', sites, nextSites);
     setBulkTr(null);
+    if (failed) { notify(saveError(failed), 'error'); return; }
+    setSchedules(nextSchedules); setForms(nextForms); setSites(nextSites);
     notify(`แปลแล้ว ${jobs.length} รายการ`);
   };
 
@@ -441,12 +485,11 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
             }) };
             setDraftSettings(next);
           } else {
-            notify('ยังแปลเช็กลิสต์อัตโนมัติไม่ได้ กรุณาอัปเดต code.gs แล้ว Deploy ใหม่', 'error');
+            notify('แปลเช็กลิสต์ไม่ได้ในขณะนี้ จึงบันทึกเป็นภาษาไทยไว้ก่อน', 'error');
           }
         }
       }
-      await onSaveSiteSettings(next);
-      notify('บันทึกการตั้งค่าแล้ว');
+      report(await onSaveSiteSettings(next), 'บันทึกการตั้งค่าแล้ว');
     } finally {
       setSettingsBusy(null);
     }
@@ -454,7 +497,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
 
   // Live supervisor sync runs only while the summary table is open
   useEffect(() => {
-    if (showSummaryModal && !getEditorName()) setEditorName('แอดมิน');
+    if (showSummaryModal && !getEditorName()) setEditorName('เจ้าหน้าที่');
     setLiveActive(showSummaryModal);
     return () => setLiveActive(false);
   }, [showSummaryModal, setLiveActive]);
@@ -463,7 +506,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
     notify(lock.name ? `${lock.name} กำลังกรอกช่องนี้อยู่` : 'มีผู้กำลังกรอกช่องนี้อยู่', 'error');
 
   const studentPresets = useMemo<RangePreset[]>(() => {
-    const y = new Date().getFullYear();
+    const y = Number(academicYearBE()) - 543;
     return [
       { label: 'เทอม 1 (มิ.ย.–ต.ค.)', get: () => [`${y}-06-01`, `${y}-10-31`] },
       { label: 'เทอม 2 (พ.ย.–มี.ค.)', get: () => [`${y}-11-01`, `${y + 1}-03-31`] },
@@ -473,12 +516,12 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
   }, []);
 
   const reportPresets = useMemo<RangePreset[]>(() => {
-    const y = new Date().getFullYear();
+    const y = new Date().getFullYear(), a = Number(academicYearBE()) - 543;
     return [
       { label: `ปีนี้ (${y + 543})`, get: () => [`${y}-01-01`, `${y}-12-31`] },
-      { label: `ปีการศึกษา ${y + 543}`, get: () => [`${y}-05-01`, `${y + 1}-04-30`] },
-      { label: 'เทอม 1', get: () => [`${y}-06-01`, `${y}-10-31`] },
-      { label: 'เทอม 2', get: () => [`${y}-11-01`, `${y + 1}-03-31`] },
+      { label: `ปีการศึกษา ${a + 543}`, get: () => [`${a}-05-01`, `${a + 1}-04-30`] },
+      { label: `เทอม 1/${a + 543}`, get: () => [`${a}-06-01`, `${a}-10-31`] },
+      { label: `เทอม 2/${a + 543}`, get: () => [`${a}-11-01`, `${a + 1}-03-31`] },
     ];
   }, []);
 
@@ -499,6 +542,14 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
   // Clear selection when switching tab
   useEffect(() => { setSelectedStudentIds([]); setExportMenuOpen(false); }, [adminActiveTab]);
 
+  // A new academic year has no rows yet: show everyone instead of an empty list
+  const yearChecked = useRef(false);
+  useEffect(() => {
+    if (yearChecked.current || !studentStatuses.length) return;
+    yearChecked.current = true;
+    if (!studentStatuses.some(s => String(s.academicYear || '').trim() === currentYearBE)) setAdminStudentYearFilter('all');
+  }, [studentStatuses, currentYearBE]);
+
   const yearsOptions = useMemo(() => {
     const vals = Array.from(new Set(studentStatuses.map(s => String(s.academicYear || '').trim()).filter(Boolean)))
       .filter(y => /^\d+$/.test(y)); // Ensure only numeric values are treated as academic years (filters out glitches like HALAL_FOOD)
@@ -507,7 +558,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const termsOptions = useMemo(() => {
     const vals = Array.from(new Set(studentStatuses.map(s => String(s.term || '').trim()).filter(Boolean)))
-      .filter(t => /^\d+$/.test(t) && t !== '3'); // Ensure only numeric values are treated as semesters, excluding term 3
+      .filter(t => TERMS.includes(t));
     return vals.sort();
   }, [studentStatuses]);
 
@@ -543,7 +594,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
 
   // Year range generation for filtering (from 2560 or minimum year in data, up to current + 10 or maximum year in data)
   const academicYears = useMemo(() => {
-    const currentBE = new Date().getFullYear() + 543;
+    const currentBE = Number(academicYearBE());
 
     const yearsInData = studentStatuses
       .map(s => String(s.academicYear || '').trim())
@@ -583,8 +634,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const getLocalized = (localized: LocalizedString) => {
-    if (!localized) return '';
-    return localized.th || localized.en || '';
+    return localize(localized, Language.TH); // also reads names kept as text in the sheet
   };
 
   // Resilient date parsing to handle both YYYY-MM-DD and ISO strings
@@ -628,7 +678,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
     });
     if (!Object.keys(texts).length) return out;
     const res = await translateTexts(texts);
-    if (!res) notify('ยังแปลภาษาอัตโนมัติไม่ได้ กรุณาอัปเดต code.gs แล้ว Deploy ใหม่ (บันทึกเป็นภาษาไทยไว้ก่อน)', 'error');
+    if (!res) notify('แปลภาษาไม่ได้ในขณะนี้ จึงบันทึกเป็นภาษาไทยไว้ก่อน', 'error');
     Object.keys(texts).forEach(k => { out[k] = res?.[k] || sameInAll(texts[k]); });
     return out;
   };
@@ -692,28 +742,19 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
     if (selectedStudentIds.length === 0) return;
     const count = selectedStudentIds.length;
 
-    const updatedStatuses = studentStatuses.map(s => {
-      if (selectedStudentIds.includes(s.id)) {
-        return { ...s, status: newStatus, lastUpdated: Date.now() };
-      }
-      return s;
-    });
-
-    setStudentStatuses(updatedStatuses);
+    const ids = new Set(selectedStudentIds), at = Date.now();
+    setStudentStatuses(prev => prev.map(s => (ids.has(s.id) ? { ...s, status: newStatus, lastUpdated: at } : s)));
     setSelectedStudentIds([]);
     setShowBulkStatusModal(false);
-    notify(`อัปเดตสถานะ ${count} คน เป็น "${STATUS_META[newStatus].label}"`);
-    // Bulk update still uses 'all' as GAS has no bulk-update action yet.
-    await syncToSheets('studentStatuses', updatedStatuses, 'all');
+    // Only the changed cells are sent, so rows that other people edit at the same time stay as they are
+    report(await saveShared('studentStatuses', 'update', { items: [...ids].map(id => ({ id, status: newStatus, lastUpdated: at })) }), `อัปเดตสถานะ ${count} คน เป็น "${STATUS_META[newStatus].label}"`);
   };
 
-  const handleQuickStatusChange = (record: StudentStatusRecord, newStatus: ApplicationStatus) => {
+  const handleQuickStatusChange = async (record: StudentStatusRecord, newStatus: ApplicationStatus) => {
     if (record.status === newStatus) return;
     const updatedRecord = { ...record, status: newStatus, lastUpdated: Date.now() };
-    const updated = studentStatuses.map(s => s.id === record.id ? updatedRecord : s);
-    setStudentStatuses(updated);
-    syncToSheets('studentStatuses', updated, 'update', updatedRecord);
-    notify(`${record.name} → ${STATUS_META[newStatus].label}`);
+    setStudentStatuses(prev => prev.map(s => s.id === record.id ? updatedRecord : s));
+    report(await saveShared('studentStatuses', 'update', { items: [{ id: record.id, status: newStatus, lastUpdated: updatedRecord.lastUpdated }] }), `${record.name} → ${STATUS_META[newStatus].label}`);
   };
 
   const filteredAdminSites = useMemo(() => {
@@ -765,10 +806,11 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
       createdAt: editingSchedule?.createdAt || Date.now()
     };
 
-    const updated = editingSchedule ? schedules.map(s => s.id === editingSchedule.id ? newEvent : s) : [newEvent, ...schedules];
-    setSchedules(updated);
-    syncToSheets('schedules', updated, editingSchedule ? 'update' : 'add', newEvent);
-    notify(editingSchedule ? 'แก้ไขกำหนดการแล้ว' : 'เพิ่มกำหนดการแล้ว');
+    setIsTranslating(true);
+    const saved = await saveShared('schedules', editingSchedule ? 'update' : 'add', { items: [newEvent] });
+    setIsTranslating(false);
+    if (!report(saved, editingSchedule ? 'แก้ไขกำหนดการแล้ว' : 'เพิ่มกำหนดการแล้ว')) return; // the form stays open with everything typed
+    setSchedules(prev => (editingSchedule ? prev.map(x => (x.id === editingSchedule.id ? newEvent : x)) : [...prev, newEvent]));
 
     setShowScheduleModal(false);
     setEditingSchedule(null);
@@ -800,10 +842,11 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
       category,
       url: url.startsWith('http') || url.startsWith('data:') ? url : (url === "#" ? "#" : `https://${url}`)
     };
-    const updated = editingForm ? forms.map(f => f.id === editingForm.id ? newForm : f) : [newForm, ...forms];
-    setForms(updated);
-    syncToSheets('forms', updated, editingForm ? 'update' : 'add', newForm);
-    notify(editingForm ? 'แก้ไขเอกสารแล้ว' : 'เพิ่มเอกสารแล้ว');
+    setIsTranslating(true);
+    const saved = await saveShared('forms', editingForm ? 'update' : 'add', { items: [newForm] });
+    setIsTranslating(false);
+    if (!report(saved, editingForm ? 'แก้ไขเอกสารแล้ว' : 'เพิ่มเอกสารแล้ว')) return; // the form stays open with everything typed
+    setForms(prev => (editingForm ? prev.map(x => (x.id === editingForm.id ? newForm : x)) : [...prev, newForm]));
 
     setShowFormModal(false);
     setEditingForm(null);
@@ -825,7 +868,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
       const next = [...prev];
       slots.forEach((slot, k) => { next[slot] = inCat[k]; });
       window.clearTimeout(orderSaveTimer.current);
-      orderSaveTimer.current = window.setTimeout(() => { syncToSheets('forms', next, 'all'); notify('บันทึกลำดับเอกสารแล้ว'); }, 900);
+      orderSaveTimer.current = window.setTimeout(async () => { report(await saveShared('forms', 'reorder', { order: next.map(f => f.id) }), 'บันทึกลำดับเอกสารแล้ว'); }, 900);
       return next;
     });
   };
@@ -859,10 +902,9 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
   const formsRef = useRef(forms);
   formsRef.current = forms;
   const saveBatchForms = async (added: DocumentForm[]) => {
-    const next = [...formsRef.current, ...added];
-    setForms(next);
-    await syncToSheets('forms', next, 'all');
-    notify(`เพิ่มเอกสาร ${added.length} ไฟล์แล้ว`);
+    const r = await saveShared('forms', 'add', { items: added });
+    if (r.ok) setForms([...formsRef.current, ...added]);
+    report(r, `เพิ่มเอกสาร ${added.length} ไฟล์แล้ว`);
   };
 
   const handleSaveSite = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -892,10 +934,11 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
       createdAt: editingSite?.createdAt || Date.now()
     };
 
-    const updated = editingSite ? sites.map(s => s.id === editingSite.id ? newSite : s) : [newSite, ...sites];
-    setSites(updated);
-    syncToSheets('sites', updated, editingSite ? 'update' : 'add', newSite);
-    notify(editingSite ? 'แก้ไขสถานประกอบการแล้ว' : 'เพิ่มสถานประกอบการแล้ว');
+    setIsTranslating(true);
+    const saved = await saveShared('sites', editingSite ? 'update' : 'add', { items: [newSite] });
+    setIsTranslating(false);
+    if (!report(saved, editingSite ? 'แก้ไขสถานประกอบการแล้ว' : 'เพิ่มสถานประกอบการแล้ว')) return; // the form stays open with everything typed
+    setSites(prev => (editingSite ? prev.map(x => (x.id === editingSite.id ? newSite : x)) : [...prev, newSite]));
 
     setShowSiteModal(false);
     setEditingSite(null);
@@ -907,7 +950,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
     setIsForceSaveVisible(false);
   }, []);
 
-  const handleSaveStatus = (e?: React.FormEvent<HTMLFormElement>, isForced: boolean = false) => {
+  const handleSaveStatus = async (e?: React.FormEvent<HTMLFormElement>, isForced: boolean = false) => {
     if (e) e.preventDefault();
     if (!studentStatusFormRef.current) return;
     const formData = new FormData(studentStatusFormRef.current);
@@ -925,17 +968,20 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
         if (editingStatusRecord && record.id === editingStatusRecord.id) return false;
         const existingId = (record.studentId || "").toString().trim().replace(/\s+/g, '');
         const existingName = String(record.name || "").trim().replace(/\s+/g, ' ').toLowerCase();
-        if (existingId === normStudentId) { duplicateType = "รหัสประจำตัวนักศึกษา"; return true; }
+        // The same student may train again in another term
+        if (String(record.term || '').trim() !== rawTerm.trim() || String(record.academicYear || '').trim() !== rawYear.trim()) return false;
+        if (existingId === normStudentId) { duplicateType = "รหัสนักศึกษา"; return true; }
         if (existingName === normName) { duplicateType = "ชื่อ-นามสกุล"; return true; }
         return false;
       });
       if (isDuplicate) {
-        setStatusError(`ตรวจพบข้อมูลซ้ำ: ${duplicateType} "${duplicateType === 'รหัสประจำตัวนักศึกษา' ? rawStudentId : rawName}" มีอยู่แล้วในระบบ ต้องการบันทึกซ้ำหรือไม่?`);
+        setStatusError(`ตรวจพบข้อมูลซ้ำ: ${duplicateType} "${duplicateType === 'รหัสนักศึกษา' ? rawStudentId : rawName}" มีอยู่แล้วในระบบ ต้องการบันทึกซ้ำหรือไม่?`);
         setIsForceSaveVisible(true);
         return;
       }
     }
     const newRecord: StudentStatusRecord = {
+      ...editingStatusRecord, // keeps notes and anything else this form does not show
       id: editingStatusRecord?.id || `st-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
       studentId: rawStudentId.trim(),
       name: rawName.trim(),
@@ -952,13 +998,12 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
       lastUpdated: Date.now()
     };
 
-    const updated = editingStatusRecord ? studentStatuses.map(s => s.id === editingStatusRecord.id ? newRecord : s) : [newRecord, ...studentStatuses];
-    setStudentStatuses(updated);
-    try {
-      localStorage.setItem('wise_student_statuses', JSON.stringify(updated));
-    } catch (err) { console.warn(err); }
-    syncToSheets('studentStatuses', updated, editingStatusRecord ? 'update' : 'add', newRecord);
-    notify(editingStatusRecord ? `บันทึกข้อมูล ${newRecord.name} แล้ว` : `เพิ่ม ${newRecord.name} แล้ว`);
+    if (savingStatus) return;
+    setSavingStatus(true);
+    const saved = await saveShared('studentStatuses', editingStatusRecord ? 'update' : 'add', { items: [newRecord] });
+    setSavingStatus(false);
+    if (!report(saved, editingStatusRecord ? `บันทึกข้อมูล ${newRecord.name} แล้ว` : `เพิ่ม ${newRecord.name} แล้ว`)) return;
+    setStudentStatuses(prev => (editingStatusRecord ? prev.map(s => (s.id === editingStatusRecord.id ? newRecord : s)) : [newRecord, ...prev]));
 
     setEditingStatusRecord(null);
     closeStatusModal();
@@ -966,14 +1011,13 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleSaveAdminPassword = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!newAdminPass.trim()) return;
-
-    const updatedAdmins = [...adminPasswords, newAdminPass.trim()];
-    setAdminPasswords(updatedAdmins);
+    setIsTranslating(true);
+    const r = await saveShared('admins', 'add', { item: { password: newAdminPass.trim(), name: newAdminName.trim() } });
+    setIsTranslating(false);
+    if (!report(r, 'เพิ่มรหัสผ่านเจ้าหน้าที่แล้ว')) return;
+    setAdmins(r.data.admins);
     setShowAdminPasswordModal(false);
-    notify('เพิ่มรหัสผ่านแอดมินแล้ว');
-    await syncToSheets('admins', updatedAdmins.map(p => ({ password: p })), 'add', { password: newAdminPass.trim() });
-    setNewAdminPass('');
+    setNewAdminPass(''); setNewAdminName('');
   };
 
   const askDelete = (target: DeleteTarget) => {
@@ -981,45 +1025,19 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
     setShowDeleteModal(true);
   };
 
-  const handleConfirmDelete = () => {
-    if (!itemToDelete) return;
+  const handleConfirmDelete = async () => {
+    if (!itemToDelete || deleting) return;
     const { id, type } = itemToDelete;
-
-    switch (type) {
-      case 'student': {
-        const updated = studentStatuses.filter(s => s.id !== id);
-        setStudentStatuses(updated);
-        setSelectedStudentIds(prev => prev.filter(i => i !== id));
-        syncToSheets('studentStatuses', updated, 'delete', { id });
-        break;
-      }
-      case 'site': {
-        const updated = sites.filter(s => s.id !== id);
-        setSites(updated);
-        syncToSheets('sites', updated, 'delete', { id });
-        break;
-      }
-      case 'schedule': {
-        const updated = schedules.filter(s => s.id !== id);
-        setSchedules(updated);
-        syncToSheets('schedules', updated, 'delete', { id });
-        break;
-      }
-      case 'form': {
-        const updated = forms.filter(f => f.id !== id);
-        setForms(updated);
-        syncToSheets('forms', updated, 'delete', { id });
-        break;
-      }
-      case 'admin': {
-        const passwordToDelete = id; // For admins, the ID being passed is the password itself
-        const updatedAdmins = adminPasswords.filter(p => p !== passwordToDelete);
-        setAdminPasswords(updatedAdmins);
-        syncToSheets('admins', updatedAdmins.map(p => ({ password: p })), 'delete', { password: passwordToDelete });
-        break;
-      }
-    }
-    notify('ลบข้อมูลแล้ว');
+    const LIST = { student: 'studentStatuses', site: 'sites', schedule: 'schedules', form: 'forms', admin: 'admins' } as const;
+    setDeleting(true);
+    const r = await saveShared(LIST[type], 'delete', type === 'admin' ? { item: { id } } : { items: [{ id }] });
+    setDeleting(false);
+    if (!report(r, 'ลบข้อมูลแล้ว')) return;
+    if (type === 'student') { setStudentStatuses(prev => prev.filter(s => s.id !== id)); setSelectedStudentIds(prev => prev.filter(i => i !== id)); }
+    if (type === 'site') setSites(prev => prev.filter(s => s.id !== id));
+    if (type === 'schedule') setSchedules(prev => prev.filter(s => s.id !== id));
+    if (type === 'form') setForms(prev => prev.filter(f => f.id !== id));
+    if (type === 'admin') setAdmins(r.data.admins);
     setShowDeleteModal(false);
     setItemToDelete(null);
   };
@@ -1072,12 +1090,14 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
       return;
     }
 
-    const headers = ["ID", "Student Name", "Major", "Type", "Location", "Position", "Term", "Year", "Start Date", "End Date", "Status", "Supervisor"];
+    const headers = ['รหัสนักศึกษา', 'ชื่อ-นามสกุล', 'สาขาวิชา', 'ประเภท', 'สถานประกอบการ', 'ตำแหน่ง', 'ภาคเรียน', 'ปีการศึกษา', 'วันเริ่ม', 'วันสิ้นสุด', 'สถานะ', 'อาจารย์นิเทศ'];
+    // Text that starts like a formula must not run when the file is opened in Excel
+    const cell = (v: unknown) => { const t = String(v ?? '') || '-'; return `"${(/^[=+\-@\t\r]./.test(t) ? `'${t}` : t).replace(/"/g, '""')}"`; };
     const rows = filtered.map(s => [
-      `"${s.studentId}"`, `"${s.name}"`, `"${getMajorLabel(s.major)}"`, `"${s.internshipType === InternshipType.INTERNSHIP ? 'Internship' : 'Co-op'}"`,
-      `"${s.location || '-'}"`, `"${s.position || '-'}"`, `"${s.term || '-'}"`, `"${s.academicYear || '-'}"`, `"${formatDateBE(s.startDate)}"`, `"${formatDateBE(s.endDate)}"`, `"${getStatusLabel(s.status)}"`, `"${s.supervisor || '-'}"`
-    ]);
-    const csvContent = [headers.join(","), ...rows.map(r => r.join(","))].join("\n");
+      s.studentId, s.name, getMajorLabel(s.major), s.internshipType === InternshipType.INTERNSHIP ? 'ฝึกงาน' : 'สหกิจศึกษา', s.location, s.position, s.term, s.academicYear,
+      formatDateBE(s.startDate), formatDateBE(s.endDate), getStatusLabel(s.status), s.supervisor,
+    ].map(cell));
+    const csvContent = [headers.map(cell).join(','), ...rows.map(r => r.join(','))].join('\r\n');
     const blob = new Blob(["﻿" + csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -1111,18 +1131,33 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const adminMenu: { id: AdminTab, label: string, desc: string, icon: React.ReactNode, count: number }[] = [
     { id: 'overview', label: 'ภาพรวม', desc: 'แดชบอร์ดสรุปสถานะการฝึกงานและสิ่งที่ต้องติดตาม', icon: <LayoutDashboard size={18} />, count: -1 },
+    { id: 'accounts', label: 'บัญชีนักศึกษา', desc: 'อนุมัติบัญชีที่นักศึกษาสมัครเข้ามา และออกรหัสชั่วคราว', icon: <UserCheck size={18} />, count: pending.accounts },
+    { id: 'requests', label: 'คำร้อง', desc: 'พิจารณาคำร้องขอฝึกงานและสหกิจศึกษา', icon: <ListChecks size={18} />, count: pending.requests },
     { id: 'students', label: 'ติดตามสถานะ', desc: 'จัดการข้อมูลและสถานะการฝึกงานของนักศึกษา', icon: <Users size={18} />, count: studentStatuses.length },
-    { id: 'sites', label: 'สถานประกอบการ', desc: 'รายชื่อหน่วยงานที่เปิดรับนักศึกษาฝึกงาน', icon: <Building2 size={18} />, count: sites.length },
+    { id: 'sites', label: 'สถานประกอบการ', desc: 'ที่ที่เปิดรับนักศึกษา และที่ที่รุ่นพี่เคยไป', icon: <Building2 size={18} />, count: sites.length },
     { id: 'schedule', label: 'กำหนดการ', desc: 'วันสำคัญและกำหนดส่งที่นักศึกษาจะเห็นในหน้าหลัก', icon: <CalendarDays size={18} />, count: schedules.length },
     { id: 'forms', label: 'เอกสาร', desc: 'แบบฟอร์มสำหรับดาวน์โหลดในศูนย์เอกสาร', icon: <FileText size={18} />, count: forms.length },
-    { id: 'admins', label: 'สิทธิ์แอดมิน', desc: 'รหัสผ่านที่ใช้เข้าสู่ระบบหลังบ้าน', icon: <ShieldCheck size={18} />, count: adminPasswords.length },
+    { id: 'admins', label: 'รหัสผ่านเจ้าหน้าที่', desc: 'ผู้ที่เข้าใช้ระบบหลังบ้านได้', icon: <ShieldCheck size={18} />, count: admins.length },
     { id: 'settings', label: 'ตั้งค่าเว็บไซต์', desc: 'โลโก้ ไอคอนแท็บ ตรากลางซุ้ม เช็กลิสต์นักศึกษา และชื่อเว็บไซต์', icon: <Settings2 size={18} />, count: -1 },
   ];
   const activeMenu = adminMenu.find(m => m.id === adminActiveTab)!;
 
+  // Phones and tablets: the daily tabs sit in the bottom bar, the rest in its menu
+  const touch = useTouchLayout();
+  const roomy = useWide(640);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const barTabs: { id: AdminTab, label: string }[] = [
+    { id: 'overview', label: 'ภาพรวม' }, { id: 'accounts', label: 'บัญชี' }, { id: 'requests', label: 'คำร้อง' }, { id: 'students', label: 'ติดตาม' },
+    ...(roomy ? [{ id: 'sites' as AdminTab, label: 'ที่ฝึก' }, { id: 'schedule' as AdminTab, label: 'กำหนดการ' }] : []),
+  ];
+  const moreMenu = adminMenu.filter(m => !barTabs.some(b => b.id === m.id));
+  const pickTab = (id: string) => { if (id === 'more') setMoreOpen(true); else setAdminActiveTab(id as AdminTab); };
+
   const addLabel: Record<AdminTab, string> = {
     overview: 'เพิ่มนักศึกษา',
     settings: '',
+    accounts: '',
+    requests: '',
     students: 'เพิ่มนักศึกษา',
     sites: 'เพิ่มสถานประกอบการ',
     schedule: 'เพิ่มกำหนดการ',
@@ -1239,7 +1274,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
   const deleteLabel = (() => {
     if (!itemToDelete) return '';
     if (itemToDelete.label) return itemToDelete.label;
-    return itemToDelete.type === 'admin' ? 'รหัสผ่านแอดมินนี้' : 'รายการนี้';
+    return itemToDelete.type === 'admin' ? 'รหัสผ่านนี้' : 'รายการนี้';
   })();
 
   /* ---------------------------------------------------------------- */
@@ -1251,7 +1286,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
       <ToastStack toasts={toasts} onDismiss={(id) => setToasts(prev => prev.filter(t => t.id !== id))} />
 
       {/* SIDEBAR (desktop) */}
-      <aside className="hidden md:flex w-60 shrink-0 flex-col border-r border-slate-200/80 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40">
+      {!touch && <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200/80 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40">
         <nav className="flex-1 p-3 space-y-0.5 overflow-y-auto">
           <p className="px-3 pt-2 pb-2 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">เมนูจัดการ</p>
           {adminMenu.map(item => {
@@ -1282,58 +1317,38 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
               <span className={`w-2 h-2 rounded-full ${isLoading || isSyncing ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'}`} />
               <span className="font-medium">{isLoading ? 'กำลังโหลด…' : isSyncing ? 'กำลังบันทึก…' : 'เชื่อมต่อ Google Sheets'}</span>
             </div>
-            <p className="text-[11px] text-slate-400 mt-1">ซิงค์ล่าสุด {lastSyncLabel}</p>
+            <p className="text-[11px] text-slate-400 mt-1">อัปเดตล่าสุด {lastSyncLabel}</p>
             <button onClick={fetchFromSheets} disabled={isLoading} className={`${btn('secondary', 'sm')} w-full mt-2.5`}>
               <RefreshCw size={13} className={isLoading ? 'animate-spin' : ''} /> รีเฟรชข้อมูล
             </button>
           </div>
         </div>
-      </aside>
+      </aside>}
 
       {/* MAIN */}
       <main className="flex-1 min-w-0 overflow-y-auto custom-scrollbar">
-        {/* Mobile tabs */}
-        <div className="md:hidden sticky top-0 z-30 bg-slate-50/90 dark:bg-slate-950/90 backdrop-blur border-b border-slate-200/80 dark:border-slate-800">
-          <div className="flex gap-1 px-3 py-2 overflow-x-auto hide-scrollbar">
-            {adminMenu.map(item => (
-              <button
-                key={item.id}
-                onClick={() => setAdminActiveTab(item.id)}
-                className={`shrink-0 flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-semibold transition ${
-                  adminActiveTab === item.id
-                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
-                }`}
-              >
-                {React.cloneElement(item.icon as React.ReactElement<any>, { size: 14 })}
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-28 space-y-5">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-[calc(112px+var(--bar))] space-y-5">
           {/* Page header */}
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
             <div className="min-w-0">
               <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">{activeMenu.label}</h1>
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">{activeMenu.desc}</p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className={`${adminActiveTab === 'students' || adminActiveTab === 'overview' ? 'grid grid-cols-2' : 'flex'} sm:flex sm:flex-wrap items-center gap-2`}>
               {adminActiveTab === 'students' && (
                 <>
                   <button onClick={() => setShowStatsModal(true)} className={btn('secondary')}>
-                    <BarChart3 size={16} /> <span className="hidden sm:inline">สถิติ</span>
+                    <BarChart3 size={16} /> สถิติ
                   </button>
                   <button onClick={() => setShowSummaryModal(true)} className={btn('secondary')}>
-                    <ClipboardList size={16} /> <span className="hidden sm:inline">สรุปภาพรวม</span>
+                    <ClipboardList size={16} /> สรุปภาพรวม
                   </button>
                   <button onClick={() => openShare('summary')} className={btn('secondary')}>
-                    <Share2 size={16} /> <span className="hidden sm:inline">แชร์ลิงก์</span>
+                    <Share2 size={16} /> แชร์ลิงก์
                   </button>
                   <div className="relative">
-                    <button onClick={() => setExportMenuOpen(o => !o)} className={btn('secondary')}>
-                      <Download size={16} /> <span className="hidden sm:inline">ส่งออก</span> <ChevronDown size={14} className={`transition ${exportMenuOpen ? 'rotate-180' : ''}`} />
+                    <button onClick={() => setExportMenuOpen(o => !o)} className={`${btn('secondary')} w-full`}>
+                      <Download size={16} /> ส่งออก <ChevronDown size={14} className={`transition ${exportMenuOpen ? 'rotate-180' : ''}`} />
                     </button>
                     {exportMenuOpen && (
                       <>
@@ -1370,10 +1385,10 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
               {adminActiveTab === 'overview' && (
                 <>
                   <button onClick={fetchFromSheets} disabled={isLoading} className={btn('secondary')}>
-                    <RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} /> <span className="hidden sm:inline">รีเฟรช</span>
+                    <RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} /> รีเฟรช
                   </button>
                   <button onClick={() => openShare('dashboard')} className={btn('secondary')}>
-                    <Share2 size={16} /> <span className="hidden sm:inline">แชร์แดชบอร์ด</span>
+                    <Share2 size={16} /> แชร์แดชบอร์ด
                   </button>
                 </>
               )}
@@ -1381,7 +1396,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                 <button onClick={saveSettings} disabled={!settingsDirty || settingsBusy !== null || backendLive === false} className={btn('primary')}>
                   <Check size={16} /> {settingsBusy === 'save' ? 'กำลังบันทึก…' : 'บันทึกการตั้งค่า'}
                 </button>
-              ) : (
+              ) : addLabel[adminActiveTab] && (
                 <button onClick={handleAddData} className={`${btn('primary')} hidden sm:inline-flex`}>
                   <Plus size={16} /> {addLabel[adminActiveTab]}
                 </button>
@@ -1403,13 +1418,17 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           )}
 
+          {(adminActiveTab === 'accounts' || adminActiveTab === 'requests') && (
+            <InboxTab kind={adminActiveTab} notify={notify} onPending={setPending} onPlacement={fetchFromSheets} />
+          )}
+
           {/* ======================= SETTINGS ======================= */}
           {adminActiveTab === 'settings' && (
             <div className="space-y-4 wise-fade-in max-w-4xl">
               {backendLive === false && (
                 <div className="flex gap-3 p-4 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200/70 dark:border-amber-500/20 text-sm text-amber-800 dark:text-amber-200">
                   <AlertTriangle size={18} className="shrink-0 mt-0.5" />
-                  <p>ระบบหลังบ้าน (Google Apps Script) ยังเป็นเวอร์ชันเก่า จึงยังบันทึกการตั้งค่าไม่ได้ กรุณาอัปเดตโค้ดใน <b>code.gs</b> แล้ว Deploy ใหม่ก่อน</p>
+                  <p>ระบบหลังบ้าน (Google Apps Script) ยังเป็นเวอร์ชันเก่า จึงยังบันทึกการตั้งค่าไม่ได้ กรุณาแจ้งผู้ดูแลเว็บให้ติดตั้ง <b>code.gs</b> รุ่นใหม่ก่อน</p>
                 </div>
               )}
 
@@ -1557,7 +1576,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                 <div className="flex flex-col md:flex-row gap-6">
                   <div className="md:w-64 shrink-0">
                     <h3 className="text-sm font-semibold text-slate-900 dark:text-white">เช็กลิสต์ของนักศึกษา</h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">รายการ "สิ่งที่ต้องทำ" ในหน้านักศึกษา เพิ่ม แก้ไข สลับลำดับ หรือลบขั้นตอนได้ และเลือกปุ่มลัดไปยังเอกสารหรือสถานประกอบการ</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">รายการ "สิ่งที่ต้องทำ" ในหน้าเช็กลิสต์ของเว็บ เพิ่ม แก้ไข สลับลำดับ หรือลบขั้นตอนได้ และเลือกปุ่มลัดไปยังเอกสารหรือสถานประกอบการ</p>
                   </div>
                   <div className="flex-1 min-w-0">
                     <ChecklistEditor value={draftSettings.checklist} onChange={(next) => setDraftSettings(p => ({ ...p, checklist: next }))} />
@@ -1598,7 +1617,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
               </section>
 
               {settingsDirty && (
-                <div className="sticky bottom-4 flex items-center justify-between gap-3 p-3 pl-4 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-xl wise-pop-in">
+                <div className="sticky bottom-[calc(16px+var(--bar))] flex items-center justify-between gap-3 p-3 pl-4 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-xl wise-pop-in">
                   <span className="text-sm">มีการเปลี่ยนแปลงที่ยังไม่บันทึก</span>
                   <div className="flex gap-2">
                     <button onClick={() => setDraftSettings(siteSettings)} className="h-9 px-3 rounded-lg text-sm hover:bg-white/10 dark:hover:bg-slate-900/10">ยกเลิก</button>
@@ -1679,7 +1698,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                           <button key={o.key} onClick={() => setAdminStudentStatusFilter(o.key === 'all' || active ? 'all' : o.key)} aria-pressed={active}
                             className={`text-left rounded-lg border-2 px-3 py-2 transition ${active ? 'border-slate-900 bg-slate-50 dark:border-white dark:bg-slate-800' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
                             <span className="flex items-center justify-between gap-2">
-                              <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 truncate">
+                              <span className="min-w-0 flex items-center gap-1.5 text-xs font-medium leading-snug text-slate-600 dark:text-slate-300">
                                 {m ? <span className={`w-2 h-2 rounded-full shrink-0 ${m.dot}`} /> : <Users size={12} className="shrink-0 text-slate-400" />}
                                 {m ? m.label : 'ทุกสถานะ'}
                               </span>
@@ -1727,8 +1746,8 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                     <SelectChevron />
                   </div>
 
-                  <div className="flex items-center h-10 w-[calc(50%-4px)] sm:w-40 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
-                    <button type="button" onClick={handlePrevYear} disabled={adminStudentYearFilter !== 'all' && academicYears.indexOf(adminStudentYearFilter) === academicYears.length - 1} className="h-full px-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-30" aria-label="ปีก่อนหน้า">
+                  <div className="wa-box flex items-center h-10 w-[calc(50%-4px)] sm:w-44 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                    <button type="button" onClick={handlePrevYear} disabled={adminStudentYearFilter !== 'all' && academicYears.indexOf(adminStudentYearFilter) === academicYears.length - 1} className="wa-step h-full px-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-30" aria-label="ปีก่อนหน้า">
                       <ChevronLeft size={15} />
                     </button>
                     <div className="relative flex-1 h-full flex items-center justify-center">
@@ -1742,7 +1761,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                         ))}
                       </select>
                     </div>
-                    <button type="button" onClick={handleNextYear} disabled={adminStudentYearFilter !== 'all' && academicYears.indexOf(adminStudentYearFilter) === 0} className="h-full px-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-30" aria-label="ปีถัดไป">
+                    <button type="button" onClick={handleNextYear} disabled={adminStudentYearFilter !== 'all' && academicYears.indexOf(adminStudentYearFilter) === 0} className="wa-step h-full px-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-30" aria-label="ปีถัดไป">
                       <ChevronRight size={15} />
                     </button>
                   </div>
@@ -1753,8 +1772,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                     className="h-10 w-full sm:w-auto"
                     options={[
                       { value: 'all', label: 'ทุกเทอม' },
-                      { value: '1', label: 'เทอม 1' },
-                      { value: '2', label: 'เทอม 2' },
+                      ...TERMS.map(t => ({ value: t, label: `เทอม ${t}` })),
                     ]}
                   />
 
@@ -1855,9 +1873,9 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                                 <TypeBadge type={record.internshipType} />
                               </div>
                             </td>
-                            <td className="px-3 py-2.5 max-w-[240px]">
-                              <div className="text-slate-800 dark:text-slate-200 truncate" title={record.location}>{record.location || <span className="text-slate-300 dark:text-slate-600">—</span>}</div>
-                              {record.position && <div className="text-xs text-slate-400 truncate" title={record.position}>{record.position}</div>}
+                            <td className="px-3 py-2.5 min-w-[210px] max-w-[260px]">
+                              <div className="text-slate-800 dark:text-slate-200 line-clamp-2" title={record.location}>{record.location || <span className="text-slate-300 dark:text-slate-600">—</span>}</div>
+                              {record.position && <div className="text-xs text-slate-400 line-clamp-2" title={record.position}>{record.position}</div>}
                             </td>
                             <td className="px-3 py-2.5 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap tabular-nums">
                               {formatRange(record.startDate, record.endDate) || <span className="text-slate-300 dark:text-slate-600">ยังไม่ระบุ</span>}
@@ -1877,11 +1895,11 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                                 <ChevronDown size={12} className="absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none opacity-60" />
                               </div>
                             </td>
-                            <td className="px-3 py-2.5 max-w-[180px]">
+                            <td className="px-3 py-2.5 min-w-[150px] max-w-[200px]">
                               {record.supervisor ? (
                                 <span className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-200 max-w-full">
                                   <Lock size={11} className="text-emerald-500 shrink-0" />
-                                  <span className="truncate" title={record.supervisor}>{record.supervisor}</span>
+                                  <span className="line-clamp-2" title={record.supervisor}>{record.supervisor}</span>
                                 </span>
                               ) : (
                                 <button type="button" onClick={() => handleEditStudent(record)} className="text-xs text-slate-400 hover:text-[#630330] dark:hover:text-amber-300 font-medium">
@@ -1919,9 +1937,9 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                         </div>
                         <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
                           <div className="flex flex-wrap items-center gap-1.5"><MajorBadge major={record.major} /><TypeBadge type={record.internshipType} short /><span className="text-slate-400">เทอม {record.term || '-'}/{record.academicYear || '-'}</span></div>
-                          <div className="flex items-center gap-2"><Building2 size={13} className="text-slate-400 shrink-0" /><span className="truncate">{record.location || '—'}{record.position ? ` · ${record.position}` : ''}</span></div>
+                          <div className="flex items-start gap-2"><Building2 size={13} className="mt-1 text-slate-400 shrink-0" /><span className="min-w-0 break-words">{record.location || '—'}{record.position ? ` · ${record.position}` : ''}</span></div>
                           <div className="flex items-center gap-2"><Calendar size={13} className="text-slate-400 shrink-0" /><span>{formatRange(record.startDate, record.endDate) || 'ยังไม่ระบุระยะเวลา'}</span></div>
-                          <div className="flex items-center gap-2"><UserCheck size={13} className="text-slate-400 shrink-0" /><span className="truncate">{record.supervisor || <span className="text-slate-400">ยังไม่ระบุอาจารย์นิเทศ</span>}</span></div>
+                          <div className="flex items-start gap-2"><UserCheck size={13} className="mt-1 text-slate-400 shrink-0" /><span className="min-w-0 break-words">{record.supervisor || <span className="text-slate-400">ยังไม่ระบุอาจารย์นิเทศ</span>}</span></div>
                         </div>
                         <div className="flex items-center gap-2 pt-3 mt-auto border-t border-slate-100 dark:border-slate-800">
                           <div className="relative flex-1">
@@ -1948,7 +1966,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
               <div className={`${card} p-3 flex flex-col lg:flex-row lg:items-center gap-2.5`}>
                 <div className="relative flex-1 lg:max-w-sm">
                   <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                  <input ref={searchInputRef} value={adminSiteSearch} onChange={(e) => setAdminSiteSearch(e.target.value)} placeholder="ค้นหาชื่อหน่วยงาน จังหวัด ตำแหน่ง…" className={`${inputCls} pl-9`} />
+                  <input ref={searchInputRef} value={adminSiteSearch} onChange={(e) => setAdminSiteSearch(e.target.value)} placeholder="ค้นหาชื่อ จังหวัด ตำแหน่ง…" className={`${inputCls} pl-9`} />
                 </div>
                 <div className="flex gap-1.5 overflow-x-auto hide-scrollbar">
                   {(['all', ...MAJOR_LIST] as (Major | 'all')[]).map(m => {
@@ -1981,7 +1999,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <h4 className="font-semibold text-slate-900 dark:text-white truncate">{getLocalized(site.name)}</h4>
+                            <h4 className="min-w-0 font-semibold text-slate-900 dark:text-white break-words">{getLocalized(site.name)}</h4>
                             <MajorBadge major={site.major} />
                             {site.status === 'senior_visited' && <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300 font-medium">รุ่นพี่เคยฝึก</span>}
                             {site.status === 'archived' && <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 dark:bg-slate-800 font-medium">คลังข้อมูล</span>}
@@ -2072,8 +2090,8 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
 
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
               {[
-                { cat: FormCategory.APPLICATION, title: 'เอกสารสมัครงาน', sub: 'Application' },
-                { cat: FormCategory.MONITORING, title: 'เอกสารระหว่างฝึกงาน', sub: 'Monitoring' },
+                { cat: FormCategory.APPLICATION, title: 'เอกสารก่อนออกฝึก', sub: 'Application' },
+                { cat: FormCategory.MONITORING, title: 'เอกสารระหว่างฝึก', sub: 'Monitoring' },
               ].map(group => {
                 const list = forms.filter(f => f.category === group.cat);
                 const isOver = dropTarget === group.cat;
@@ -2113,20 +2131,20 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                               onDragStart={e => { setDragFormId(form.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', form.id); }}
                               onDragOver={e => { if (dragFormId && dragFormId !== form.id && list.some(f => f.id === dragFormId)) { e.preventDefault(); moveForm(dragFormId, group.cat, idx); } }}
                               onDragEnd={() => setDragFormId(null)}
-                              className={`group flex items-center gap-2 pl-2 pr-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition ${dragFormId === form.id ? 'opacity-50 bg-slate-50 dark:bg-slate-800/50' : ''}`}>
+                              className={`group flex flex-wrap sm:flex-nowrap items-center gap-2 pl-2 pr-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition ${dragFormId === form.id ? 'opacity-50 bg-slate-50 dark:bg-slate-800/50' : ''}`}>
                               <div className="flex flex-col items-center shrink-0">
                                 <button onClick={() => moveForm(form.id, group.cat, idx - 1)} disabled={idx === 0} className={`${iconBtn} !w-7 !h-5 disabled:opacity-20`} aria-label="เลื่อนขึ้น" title="เลื่อนขึ้น"><ArrowUp size={13} /></button>
                                 <span className="flex items-center text-[10px] font-semibold tabular-nums text-slate-400 cursor-grab active:cursor-grabbing" title="ลากเพื่อจัดลำดับ"><GripVertical size={11} />{idx + 1}</span>
                                 <button onClick={() => moveForm(form.id, group.cat, idx + 1)} disabled={idx === list.length - 1} className={`${iconBtn} !w-7 !h-5 disabled:opacity-20`} aria-label="เลื่อนลง" title="เลื่อนลง"><ArrowDown size={13} /></button>
                               </div>
-                              <div className="w-9 h-9 shrink-0 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center"><FileText size={17} /></div>
-                              <div className="min-w-0 flex-1">
-                                <h4 className="text-sm font-medium text-slate-900 dark:text-white truncate">{getLocalized(form.title)}</h4>
+                              <div className="hidden sm:flex w-9 h-9 shrink-0 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 items-center justify-center"><FileText size={17} /></div>
+                              <div className="min-w-0 flex-1 basis-[calc(100%-70px)] sm:basis-0">
+                                <h4 className="text-sm font-medium leading-snug text-slate-900 dark:text-white break-words">{getLocalized(form.title)}</h4>
                                 <p className="text-[11px] text-slate-400 truncate">
                                   {isPending ? 'กำลังอัปโหลดไฟล์…' : isData ? 'ไฟล์ PDF ที่อัปโหลด' : usable ? host : 'ยังไม่มีลิงก์'}
                                 </p>
                               </div>
-                              <div className="flex items-center gap-0.5 shrink-0">
+                              <div className="w-full sm:w-auto flex items-center justify-end gap-0.5 shrink-0">
                                 {usable && <a href={form.url} target="_blank" rel="noopener noreferrer" className={iconBtn} title="เปิดไฟล์"><ExternalLink size={15} /></a>}
                                 {usable && !isData && <button onClick={() => copyText(form.url)} className={iconBtn} title="คัดลอกลิงก์"><Copy size={15} /></button>}
                                 <button onClick={() => { setEditingForm(form); setUploadMethod('url'); setSelectedFile(null); setShowFormModal(true); }} className={iconBtn} title="แก้ไข"><Pencil size={15} /></button>
@@ -2153,24 +2171,25 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
               <div className={`${card} overflow-hidden`}>
                 <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {adminPasswords.map((pass, idx) => (
-                    <li key={idx} className="flex items-center gap-3 px-4 py-3">
-                      <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center"><KeyRound size={16} /></div>
-                      <div className="flex-1">
-                        <p className="text-sm font-medium text-slate-900 dark:text-white">รหัสผ่านที่ {idx + 1}</p>
-                        <p className="text-xs text-slate-400 font-mono tracking-widest">••••••••</p>
+                  {admins.map(a => (
+                    <li key={a.id} className="flex items-center gap-3 px-4 py-3">
+                      <div className="w-9 h-9 shrink-0 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center"><KeyRound size={16} /></div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-slate-900 dark:text-white break-words">{a.name || 'ยังไม่ได้ระบุชื่อผู้ใช้'}{a.mine && <span className="ml-2 inline-flex items-center h-6 px-2 rounded-full bg-emerald-50 dark:bg-emerald-500/10 text-[11px] text-emerald-700 dark:text-emerald-300">รหัสที่คุณใช้อยู่</span>}</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">แถวที่ {a.row + 1} ในแท็บ รหัสผ่านเจ้าหน้าที่ ของ Google Sheet</p>
                       </div>
                       <button
-                        onClick={() => askDelete({ id: pass, type: 'admin', label: `รหัสผ่านที่ ${idx + 1}` })}
-                        disabled={adminPasswords.length <= 1}
+                        onClick={() => askDelete({ id: a.id, type: 'admin', label: `รหัสผ่านของ ${a.name || `แถวที่ ${a.row + 1}`}${a.mine ? ' ซึ่งเป็นรหัสที่คุณใช้อยู่ตอนนี้' : ''}` })}
+                        disabled={admins.length <= 1}
                         className={`${iconBtn} hover:!text-rose-600 disabled:opacity-30 disabled:pointer-events-none`}
-                        title={adminPasswords.length <= 1 ? 'ต้องมีรหัสผ่านอย่างน้อย 1 รหัส' : 'ลบ'}
+                        aria-label="ลบรหัสผ่านนี้"
+                        title={admins.length <= 1 ? 'ต้องมีรหัสผ่านอย่างน้อย 1 รหัส' : 'ลบ'}
                       >
                         <Trash2 size={15} />
                       </button>
                     </li>
                   ))}
-                  {adminPasswords.length === 0 && (
+                  {admins.length === 0 && (
                     <li><EmptyState icon={<KeyRound size={20} />} title="ยังไม่มีรหัสผ่าน" /></li>
                   )}
                 </ul>
@@ -2185,18 +2204,18 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
 
       {/* Floating bulk action bar */}
       {adminActiveTab === 'students' && selectedStudentIds.length > 0 && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[120] w-[calc(100%-2rem)] sm:w-auto wise-pop-in">
-          <div className="flex items-center gap-1 sm:gap-2 p-1.5 pl-4 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-2xl">
-            <span className="text-sm font-semibold whitespace-nowrap mr-1">เลือก {selectedStudentIds.length} คน</span>
-            <div className="w-px h-5 bg-white/15 dark:bg-slate-900/15 mx-1" />
-            <button onClick={() => setShowBulkStatusModal(true)} className="h-9 px-3 rounded-xl text-sm font-medium hover:bg-white/10 dark:hover:bg-slate-900/10 flex items-center gap-1.5">
-              <Layers size={15} /> <span className="hidden sm:inline">เปลี่ยนสถานะ</span>
+        <div className="fixed bottom-[calc(20px+var(--bar))] inset-x-4 z-[80] flex justify-center pointer-events-none">
+          <div className="wise-pop-in pointer-events-auto w-full sm:w-auto flex items-center sm:gap-2 p-1.5 pl-4 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-2xl">
+            <span className="text-sm font-semibold whitespace-nowrap mr-1"><span className="hidden sm:inline">เลือก </span>{selectedStudentIds.length} คน</span>
+            <div className="hidden sm:block w-px h-5 bg-white/15 dark:bg-slate-900/15 mx-1" />
+            <button onClick={() => setShowBulkStatusModal(true)} className="h-9 px-2.5 sm:px-3 rounded-xl text-sm font-medium hover:bg-white/10 dark:hover:bg-slate-900/10 flex items-center gap-1.5">
+              <Layers size={16} /> <span><span className="hidden sm:inline">เปลี่ยน</span>สถานะ</span>
             </button>
-            <button onClick={() => exportToExcel(selectedStudents, 'รายชื่อนักศึกษาที่เลือก')} className="h-9 px-3 rounded-xl text-sm font-medium hover:bg-white/10 dark:hover:bg-slate-900/10 flex items-center gap-1.5">
-              <FileSpreadsheet size={15} /> <span className="hidden sm:inline">Excel</span>
+            <button onClick={() => exportToExcel(selectedStudents, 'รายชื่อนักศึกษาที่เลือก')} className="h-9 px-2.5 sm:px-3 rounded-xl text-sm font-medium hover:bg-white/10 dark:hover:bg-slate-900/10 flex items-center gap-1.5">
+              <FileSpreadsheet size={16} className="hidden sm:block" /> Excel
             </button>
-            <button onClick={() => exportToPDF(selectedStudents, 'รายชื่อนักศึกษาที่เลือก')} className="h-9 px-3 rounded-xl text-sm font-medium hover:bg-white/10 dark:hover:bg-slate-900/10 flex items-center gap-1.5">
-              <Printer size={15} /> <span className="hidden sm:inline">PDF</span>
+            <button onClick={() => exportToPDF(selectedStudents, 'รายชื่อนักศึกษาที่เลือก')} className="h-9 px-2.5 sm:px-3 rounded-xl text-sm font-medium hover:bg-white/10 dark:hover:bg-slate-900/10 flex items-center gap-1.5">
+              <Printer size={16} className="hidden sm:block" /> PDF
             </button>
             <button onClick={() => setSelectedStudentIds([])} className="ml-auto h-9 w-9 rounded-xl hover:bg-white/10 dark:hover:bg-slate-900/10 flex items-center justify-center" aria-label="ยกเลิกการเลือก">
               <X size={16} />
@@ -2206,10 +2225,54 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
       )}
 
       {/* Mobile FAB */}
-      {adminActiveTab !== 'settings' && !(adminActiveTab === 'students' && selectedStudentIds.length > 0) && (
-        <button onClick={handleAddData} className="sm:hidden fixed bottom-5 right-5 z-[100] w-14 h-14 rounded-2xl bg-[#630330] text-white shadow-xl shadow-[#630330]/30 flex items-center justify-center active:scale-95 transition" aria-label={addLabel[adminActiveTab]}>
+      {addLabel[adminActiveTab] && adminActiveTab !== 'overview' && !(adminActiveTab === 'students' && selectedStudentIds.length > 0) && (
+        <button onClick={handleAddData} className="sm:hidden fixed bottom-[calc(16px+var(--bar))] end-4 z-[80] w-14 h-14 rounded-2xl bg-[#630330] text-white shadow-xl shadow-[#630330]/30 flex items-center justify-center active:scale-95 transition" aria-label={addLabel[adminActiveTab]}>
           <Plus size={24} />
         </button>
+      )}
+
+      {touch && (
+        <>
+          <GlassTabBar
+            label="เมนูจัดการ"
+            active={barTabs.some(b => b.id === adminActiveTab) ? adminActiveTab : 'more'}
+            onSelect={pickTab}
+            tabs={[
+              ...barTabs.map(b => {
+                const m = adminMenu.find(x => x.id === b.id)!;
+                return { id: b.id, label: b.label, icon: m.icon, badge: b.id === 'accounts' || b.id === 'requests' ? Math.max(0, m.count) : 0 };
+              }),
+              { id: 'more', label: 'เมนู', icon: <LayoutGrid size={18} /> },
+            ]}
+          />
+          <GlassSheet open={moreOpen} onClose={() => setMoreOpen(false)} title="เมนูจัดการ" closeLabel="ปิดเมนู">
+            <div className="space-y-0.5">
+              {moreMenu.map(m => (
+                <button key={m.id} onClick={() => { setMoreOpen(false); setAdminActiveTab(m.id); }}
+                  className={`w-full min-h-[58px] flex items-center gap-3.5 px-3 py-2 rounded-2xl text-start transition active:scale-[0.99] ${adminActiveTab === m.id ? 'bg-[#630330]/[0.07] dark:bg-amber-400/10' : ''}`}>
+                  <span className="w-10 h-10 shrink-0 rounded-xl bg-[#630330]/[0.07] text-[#630330] dark:bg-white/[0.07] dark:text-amber-300 flex items-center justify-center">{m.icon}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15.5px] font-semibold leading-snug">{m.label}</span>
+                    <span className="block text-[12.5px] leading-snug text-slate-500 dark:text-slate-400">{m.desc}</span>
+                  </span>
+                  {m.count >= 0 && <span className="text-[13px] tabular-nums text-slate-500 dark:text-slate-400">{m.count}</span>}
+                </button>
+              ))}
+            </div>
+            <div className="mt-3 p-3.5 rounded-2xl bg-slate-500/[0.07] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="flex items-center gap-2 text-[13.5px] font-medium">
+                  <span className={`w-2 h-2 shrink-0 rounded-full ${isLoading || isSyncing ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'}`} />
+                  {isLoading ? 'กำลังโหลด…' : isSyncing ? 'กำลังบันทึก…' : 'เชื่อมต่อ Google Sheets'}
+                </p>
+                <p className="mt-0.5 text-[12.5px] text-slate-500 dark:text-slate-400">อัปเดตล่าสุด {lastSyncLabel}</p>
+              </div>
+              <button onClick={fetchFromSheets} disabled={isLoading} className={`${btn('secondary')} shrink-0`}>
+                <RefreshCw size={15} className={isLoading ? 'animate-spin' : ''} /> รีเฟรช
+              </button>
+            </div>
+          </GlassSheet>
+        </>
       )}
 
       {/* ======================= MODALS ======================= */}
@@ -2228,7 +2291,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             </Field>
             <Field label="ภาคเรียน">
-              <Segmented value={statsFilter.term} onChange={(v) => setStatsFilter(prev => ({ ...prev, term: v }))} className="w-full h-10" options={[{ value: 'all', label: 'ทั้งหมด' }, { value: '1', label: 'เทอม 1' }, { value: '2', label: 'เทอม 2' }]} />
+              <Segmented value={statsFilter.term} onChange={(v) => setStatsFilter(prev => ({ ...prev, term: v }))} className="w-full h-10" options={[{ value: 'all', label: 'ทั้งหมด' }, ...TERMS.map(t => ({ value: t, label: `เทอม ${t}` }))]} />
             </Field>
             <Field label="ปีการศึกษา">
               <div className="relative">
@@ -2357,7 +2420,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                   <Field label="ภาคเรียน">
                     <div className="relative">
                       <select value={reportPeriod.term} onChange={(e) => setReportPeriod(prev => ({ ...prev, term: e.target.value }))} className={selectCls}>
-                        <option value="">ทั้งหมด</option><option value="1">เทอม 1</option><option value="2">เทอม 2</option>
+                        <option value="">ทั้งหมด</option>{TERMS.map(t => <option key={t} value={t}>เทอม {t}</option>)}
                       </select>
                       <SelectChevron />
                     </div>
@@ -2393,7 +2456,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
         footer={
           <>
             <button onClick={() => setShowDeleteModal(false)} className={btn('secondary')}>ยกเลิก</button>
-            <button onClick={handleConfirmDelete} className={btn('danger')}><Trash2 size={15} /> ลบ</button>
+            <button onClick={handleConfirmDelete} disabled={deleting} className={btn('danger')}>{deleting ? <RefreshCw size={15} className="animate-spin" /> : <Trash2 size={15} />} ลบ</button>
           </>
         }
       >
@@ -2454,9 +2517,9 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
           </section>
 
           <section className="space-y-3">
-            <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">สถานที่ฝึกและอาจารย์นิเทศ</h4>
+            <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">สถานประกอบการและอาจารย์นิเทศ</h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="สถานที่ฝึก / หน่วยงาน">
+              <Field label="สถานประกอบการ">
                 <input name="location" defaultValue={editingStatusRecord?.location} placeholder="ชื่อบริษัทหรือองค์กร" className={inputCls} list="wise-location-list" />
                 <datalist id="wise-location-list">
                   {Array.from(new Set(studentStatuses.map(s => s.location).filter(Boolean))).slice(0, 50).map(l => <option key={l} value={l} />)}
@@ -2480,8 +2543,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
               <Field label="ภาคเรียน">
                 <div className="relative">
                   <select name="term" defaultValue={editingStatusRecord?.term || '1'} className={selectCls}>
-                    <option value="1">ภาคเรียนที่ 1</option>
-                    <option value="2">ภาคเรียนที่ 2</option>
+                    {TERMS.map(t => <option key={t} value={t}>ภาคเรียนที่ {t}</option>)}
                   </select>
                   <SelectChevron />
                 </div>
@@ -2610,8 +2672,8 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
           <Field label="หมวดหมู่">
             <div className="relative">
               <select name="category" defaultValue={editingForm?.category || FormCategory.APPLICATION} className={selectCls}>
-                <option value={FormCategory.APPLICATION}>เอกสารสมัครงาน (Application)</option>
-                <option value={FormCategory.MONITORING}>เอกสารระหว่างฝึกงาน (Monitoring)</option>
+                <option value={FormCategory.APPLICATION}>เอกสารก่อนออกฝึก</option>
+                <option value={FormCategory.MONITORING}>เอกสารระหว่างฝึก</option>
               </select>
               <SelectChevron />
             </div>
@@ -2733,9 +2795,9 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
       >
         <form id="site-form" key={editingSite?.id || 'new'} onSubmit={handleSaveSite} className="space-y-6">
           <section className="space-y-3">
-            <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">ข้อมูลหน่วยงาน</h4>
+            <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">ข้อมูลสถานประกอบการ</h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="ชื่อหน่วยงาน / บริษัท" required>
+              <Field label="ชื่อสถานประกอบการ" required>
                 <input name="name_th" defaultValue={editingSite?.name.th} required placeholder="ระบุชื่อบริษัท" className={inputCls} autoFocus />
               </Field>
               <Field label="จังหวัดที่ตั้ง" required>
@@ -2806,18 +2868,21 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
       <Modal
         open={showAdminPasswordModal}
         onClose={() => setShowAdminPasswordModal(false)}
-        title="เพิ่มรหัสผ่านแอดมิน"
+        title="เพิ่มรหัสผ่านเจ้าหน้าที่"
         icon={<KeyRound size={18} />}
         size="sm"
         footer={
           <>
             <button type="button" onClick={() => setShowAdminPasswordModal(false)} className={btn('secondary')}>ยกเลิก</button>
-            <button type="submit" form="admin-pass-form" disabled={!newAdminPass.trim() || isSyncing} className={btn('primary')}><Check size={16} /> เพิ่มรหัส</button>
+            <button type="submit" form="admin-pass-form" disabled={!newAdminPass.trim() || !newAdminName.trim() || isSyncing} className={btn('primary')}><Check size={16} /> เพิ่มรหัส</button>
           </>
         }
       >
         <form id="admin-pass-form" onSubmit={handleSaveAdminPassword} className="space-y-3">
-          <Field label="รหัสผ่านใหม่" hint="รหัสนี้ใช้เข้าสู่ระบบได้ทันทีหลังบันทึก">
+          <Field label="ชื่อผู้ใช้รหัสนี้" hint="ให้รู้ว่าเป็นรหัสของใคร เวลาต้องลบภายหลัง">
+            <input type="text" value={newAdminName} onChange={(e) => setNewAdminName(e.target.value)} required maxLength={80} placeholder="เช่น อ.สมชาย" className={inputCls} autoComplete="off" />
+          </Field>
+          <Field label="รหัสผ่านใหม่" hint="อย่างน้อย 8 ตัว ใช้เข้าสู่ระบบได้ทันทีหลังบันทึก จดไว้ก่อน เพราะจะไม่แสดงอีก">
             <input type="text" value={newAdminPass} onChange={(e) => setNewAdminPass(e.target.value)} required placeholder="ระบุรหัสผ่าน" className={`${inputCls} font-mono`} autoFocus autoComplete="off" />
           </Field>
         </form>
@@ -2829,7 +2894,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
         years={shareKind === 'dashboard' ? dashFilters.years : summaryFilter.years}
         terms={shareKind === 'dashboard' ? dashFilters.terms : summaryFilter.terms}
         availableYears={yearsOptions}
-        availableTerms={['1', '2']}
+        availableTerms={TERMS}
         kind={shareKind}
       />
     </>

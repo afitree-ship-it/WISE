@@ -1,6 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Language } from '../types';
 import { ChevronDown } from 'lucide-react';
+// Kept with the site (flag-icons, MIT), so no other server is asked
+import th from '../flags/th.svg';
+import us from '../flags/us.svg';
+import sa from '../flags/sa.svg';
+import my from '../flags/my.svg';
 
 interface LanguageSwitcherProps {
   currentLang: Language;
@@ -21,10 +26,10 @@ const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const langs = [
-    { code: Language.TH, label: 'TH', flag: 'https://flagcdn.com/w40/th.png' },
-    { code: Language.EN, label: 'EN', flag: 'https://flagcdn.com/w40/us.png' },
-    { code: Language.AR, label: 'AR', flag: 'https://flagcdn.com/w40/sa.png' },
-    { code: Language.MS, label: 'MS', flag: 'https://flagcdn.com/w40/my.png' },
+    { code: Language.TH, label: 'TH', flag: th },
+    { code: Language.EN, label: 'EN', flag: us },
+    { code: Language.AR, label: 'AR', flag: sa },
+    { code: Language.MS, label: 'MS', flag: my },
   ];
 
   const activeLang = langs.find(l => l.code === currentLang) || langs[0];
@@ -48,8 +53,10 @@ const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
         <button
           onClick={() => setIsOpen(!isOpen)}
           type="button"
+          aria-expanded={isOpen}
+          aria-label="เลือกภาษา · Language"
           className={tone === 'light'
-            ? `flex items-center gap-2 h-9 px-2.5 rounded-lg transition text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 ${isOpen ? 'bg-slate-100 dark:bg-slate-800' : ''}`
+            ? `flex items-center gap-2 h-11 px-2.5 rounded-xl transition text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 ${isOpen ? 'bg-slate-100 dark:bg-slate-800' : ''}`
             : `
             flex items-center gap-2 px-3 py-2 rounded-xl transition-all duration-300
             bg-white/20 border border-white/40
@@ -84,7 +91,7 @@ const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
                     onLanguageChange(l.code);
                     setIsOpen(false);
                   }}
-                  className={`w-full flex items-center gap-3 px-4 py-2.5 transition-colors group ${currentLang === l.code ? 'bg-slate-50 dark:bg-slate-800' : 'hover:bg-slate-50 dark:hover:bg-slate-800'}`}
+                  className={`w-full min-h-[44px] flex items-center gap-3 px-4 py-2.5 transition-colors group ${currentLang === l.code ? 'bg-slate-50 dark:bg-slate-800' : 'hover:bg-slate-50 dark:hover:bg-slate-800'}`}
                 >
                   <div className={`w-5 h-3.5 overflow-hidden rounded-[2px] shadow-sm flex-shrink-0 transition-all ${currentLang === l.code ? 'grayscale-0' : 'grayscale-[40%] group-hover:grayscale-0'}`}>
                     <img 
@@ -94,7 +101,7 @@ const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
                       loading="eager"
                     />
                   </div>
-                  <span className={`text-[11px] font-bold transition-colors ${currentLang === l.code ? 'text-[#630330] dark:text-[#D4AF37]' : 'text-slate-500 dark:text-slate-400 group-hover:text-[#630330] dark:group-hover:text-[#D4AF37]'}`}>
+                  <span className={`text-[13px] font-bold transition-colors ${currentLang === l.code ? 'text-[#630330] dark:text-[#D4AF37]' : 'text-slate-500 dark:text-slate-400 group-hover:text-[#630330] dark:group-hover:text-[#D4AF37]'}`}>
                     {l.label}
                   </span>
                 </button>
@@ -108,7 +115,7 @@ const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
 
   // Inline variant (Default for landing page)
   return (
-    <div className={`inline-flex items-center p-1 bg-slate-100/80 dark:bg-slate-800/80 border border-slate-200/80 dark:border-white/10 rounded-2xl shadow-sm ${className}`}>
+    <div className={`inline-flex items-center p-1 bg-slate-100/80 border border-slate-200/80 rounded-2xl shadow-sm ${className}`}>
       <div className="flex items-center gap-0.5 sm:gap-1">
         {langs.map((l) => {
           const isActive = currentLang === l.code;
@@ -117,10 +124,10 @@ const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
               key={l.code}
               onClick={() => onLanguageChange(l.code)}
               className={`
-                relative flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl transition-all duration-300 group
+                relative flex items-center justify-center gap-1.5 min-w-[60px] min-h-[44px] px-2.5 sm:px-3.5 rounded-xl transition-all duration-300 group
                 ${isActive 
-                  ? 'bg-[#630330] dark:bg-[#D4AF37] shadow-lg scale-100 z-10' 
-                  : 'bg-transparent hover:bg-white dark:hover:bg-white/10 scale-95'
+                  ? 'bg-[#630330] shadow-lg scale-100 z-10' 
+                  : 'bg-transparent hover:bg-white'
                 }
               `}
               aria-label={`Switch to ${l.label}`}
@@ -137,10 +144,10 @@ const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
                 />
               </div>
               <span className={`
-                text-[10px] sm:text-[11px] font-black tracking-tight transition-all duration-300
+                text-[12.5px] font-bold tracking-tight transition-all duration-300
                 ${isActive 
-                  ? 'text-white dark:text-slate-950' 
-                  : 'text-slate-600 dark:text-slate-300 group-hover:text-[#630330] dark:group-hover:text-[#D4AF37]'
+                  ? 'text-white' 
+                  : 'text-slate-600 group-hover:text-[#630330]'
                 }
               `}>
                 {l.label}

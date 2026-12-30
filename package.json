@@ -10,7 +10,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@google/genai": "^1.35.0",
+    "@fontsource-variable/anuphan": "^6.0.1",
+    "@fontsource-variable/cairo": "^6.0.0",
+    "@fontsource-variable/plus-jakarta-sans": "^6.0.1",
+    "@fontsource/amiri": "^6.0.0",
+    "@fontsource/kanit": "^6.0.1",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.468.0",
     "qrcode": "^1.5.4",
@@ -24,6 +28,8 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
+    "postcss": "^8.5.35",
+    "tailwindcss": "^3.4.17",
     "typescript": "^5.7.2",
     "vite": "^6.0.3"
   }

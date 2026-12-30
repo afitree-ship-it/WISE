@@ -15,20 +15,22 @@ export type BatchItem = {
 };
 
 export const CATEGORY_LABEL: Record<FormCategory, string> = {
-  [FormCategory.APPLICATION]: 'เอกสารสมัครงาน',
-  [FormCategory.MONITORING]: 'เอกสารระหว่างฝึกงาน',
+  [FormCategory.APPLICATION]: 'เอกสารก่อนออกฝึก',
+  [FormCategory.MONITORING]: 'เอกสารระหว่างฝึก',
 };
 
 /** Turns a server reply into something the admin can act on. */
 export const uploadErrorText = (msg?: string) => {
   const m = String(msg || '');
-  if (m === 'NO_BACKEND') return 'ระบบหลังบ้านยังไม่รองรับการอัปโหลด (ต้อง redeploy code.gs)';
-  if (m === 'UNAUTHORIZED') return 'สิทธิ์ผู้ดูแลหมดอายุ กรุณาออกจากระบบแล้วเข้าใหม่';
-  if (/^drive:/i.test(m) || /permission|DriveApp|สิทธิ์/i.test(m)) return `Google Drive ยังไม่อนุญาต: ให้เปิด Apps Script แล้วกด Run ฟังก์ชัน setupDrive หนึ่งครั้ง จากนั้น deploy ใหม่ (${m.replace(/^drive:\s*/i, '').slice(0, 120)})`;
+  if (m === 'NO_BACKEND') return 'ระบบหลังบ้านยังเป็นเวอร์ชันเก่า จึงยังอัปโหลดไม่ได้ กรุณาแจ้งผู้ดูแลเว็บ';
+  if (m === 'offline') return 'ไม่มีอินเทอร์เน็ต กรุณาเชื่อมต่อแล้วลองใหม่';
+  if (m === 'timeout' || m === 'server') return 'ส่งไฟล์ไม่สำเร็จ ไฟล์อาจใหญ่เกินไปหรืออินเทอร์เน็ตช้า กรุณาลองใหม่';
+  if (m === 'UNAUTHORIZED') return 'หมดเวลาการใช้งาน กรุณาออกจากระบบแล้วเข้าใหม่';
+  if (/^drive:/i.test(m) || /permission|DriveApp|สิทธิ์/i.test(m)) return `ที่เก็บไฟล์ใน Google Drive ยังไม่พร้อม ให้ผู้ดูแลเว็บเปิด Apps Script แล้วกด Run ฟังก์ชัน setupDrive หนึ่งครั้ง จากนั้น deploy ใหม่ (${m.replace(/^drive:\s*/i, '').slice(0, 120)})`;
   if (m === 'not a pdf') return 'ไฟล์นี้ไม่ใช่ PDF จริง';
   if (m === 'file too large') return 'ไฟล์ใหญ่เกินกำหนด';
-  if (/^HTTP_/.test(m)) return `Apps Script ตอบกลับผิดพลาด (${m.slice(5)}) ไฟล์อาจใหญ่เกินไปหรือหมดเวลา ลองไฟล์ที่เล็กลง`;
-  if (/failed to fetch|networkerror|load failed/i.test(m)) return 'เชื่อมต่อ Apps Script ไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่';
+  if (/^HTTP_/.test(m)) return `ระบบหลังบ้านตอบกลับผิดพลาด (${m.slice(5)}) ไฟล์อาจใหญ่เกินไปหรือหมดเวลา ลองไฟล์ที่เล็กลง`;
+  if (/failed to fetch|networkerror|load failed/i.test(m)) return 'เชื่อมต่อระบบไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่';
   return m && m !== 'UPLOAD_FAILED' ? `อัปโหลดไม่สำเร็จ: ${m.slice(0, 160)}` : 'อัปโหลดไม่สำเร็จ ลองใหม่อีกครั้ง';
 };
 

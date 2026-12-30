@@ -1,4 +1,5 @@
 import { SHEET_API_URL } from './config';
+import { device, readJson, tabStore } from './store';
 
 /* ------------------------------------------------------------------ */
 /* Types shared by the student area, the admin viewer and the eval page */
@@ -31,8 +32,31 @@ export interface EvaluationResult {
   avg: number; percent: number; level: string; submittedAt: number;
 }
 
+export type RequestStatus = 'submitted' | 'returned' | 'approved' | 'rejected' | 'cancelled';
+export type RequestType = 'internship' | 'coop';
+/** A student's request for a placement. The field names match REQUEST_FIELDS in code.gs. */
+export interface PlacementRequest {
+  id: string; type: RequestType; status: RequestStatus; data: Record<string, string>; staffNote: string;
+  recordId: string; createdAt: number; updatedAt: number;
+  files?: RequestFile[];
+}
+/** A PDF or picture sent with a request. Kept in a private Drive folder and read only through the server. */
+export interface RequestFile { id: string; name: string; mime: string; size: number }
+
+export type AccountStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
+export interface StudentAccount {
+  studentId: string; name: string; major: string; phone: string; email: string; status: AccountStatus; mustChange: boolean; createdAt: number;
+}
+
+export interface StaffInbox {
+  accounts: (StudentAccount & { knownName: string })[];
+  requests: (PlacementRequest & { studentId: string; name: string; major: string })[];
+}
+
 export interface StudentBundle {
   studentId: string;
+  account: StudentAccount | null;
+  requests: PlacementRequest[];
   photo?: string; // Drive thumbnail URL of the student's profile photo
 
   records: StudentRecordLite[];
@@ -59,11 +83,10 @@ export const cachedProbe = (name: string, check: () => Promise<boolean>) => {
     if (memo) return memo;
     const live = check();
     live.then(ok => {
-      try { if (ok) localStorage.setItem(key, String(Date.now())); else localStorage.removeItem(key); } catch { /* storage blocked */ }
+      if (ok) device.set(key, String(Date.now())); else device.del(key);
       if (!ok) setTimeout(() => { memo = null; }, 60000);
     });
-    let seen = 0;
-    try { seen = Number(localStorage.getItem(key) || 0); } catch { /* storage blocked */ }
+    const seen = Number(device.get(key) || 0);
     // A recent pass answers at once; the live check still runs and corrects the cache
     memo = Date.now() - seen < 3 * 86400000 ? Promise.resolve(true) : live;
     return memo;
@@ -73,74 +96,127 @@ export const cachedProbe = (name: string, check: () => Promise<boolean>) => {
 const probeUrl = (type: string) => `${SHEET_API_URL}${SHEET_API_URL.includes('?') ? '&' : '?'}type=${type}&_=${Date.now()}`;
 
 /** Read-only check, so an older Apps Script deployment never receives an unknown POST type. */
-export const backendHasStudents = cachedProbe('student', () =>
-  fetch(probeUrl('student'), { redirect: 'follow' })
-    .then(r => r.json())
-    .then(j => !!(j && j.student === true))
+export const backendHasStudents = cachedProbe('accounts', () =>
+  request(probeUrl('student'))
+    .then(j => !!(j && j.accounts === true))
     .catch(() => false));
 
 export interface DriveStatus { drive: boolean; fallback?: boolean; reason?: string; message?: string; url?: string; folder?: string }
 /** Whether the script can write to the shared Drive folder (null when the backend has no such check yet). */
 export const driveStatus = (): Promise<DriveStatus | null> =>
-  fetch(probeUrl('drive'), { redirect: 'follow' })
-    .then(r => r.json())
+  request(probeUrl('drive'))
     .then(j => (j && typeof j.drive === 'boolean' ? j as DriveStatus : null))
     .catch(() => null);
 
-export const post = async <T = any>(body: Record<string, unknown>): Promise<T> => {
-  const res = await fetch(SHEET_API_URL, {
+/** Why a call got no usable answer. */
+export class NetError extends Error {
+  constructor(public kind: 'offline' | 'timeout' | 'server') { super(kind); }
+}
+const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+/** One request, with a time limit. Apps Script answers problems of its own with a web page instead of JSON. */
+export const request = async <T = any>(url: string, init: RequestInit = {}, timeout = 45000): Promise<T> => {
+  if (navigator.onLine === false) throw new NetError('offline');
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), timeout);
+  try {
+    const res = await fetch(url, { redirect: 'follow', ...init, signal: stop.signal });
+    if (!res.ok) throw new NetError('server');
+    const text = await res.text();
+    try { return JSON.parse(text); } catch { throw new NetError('server'); }
+  } catch (err) {
+    if (err instanceof NetError) throw err;
+    throw new NetError(stop.signal.aborted ? 'timeout' : (navigator.onLine as boolean) === false ? 'offline' : 'server');
+  } finally { clearTimeout(timer); }
+};
+
+/** Calls that change nothing the second time, so they can be sent again after a dropped connection. */
+const REPEATABLE = new Set(['me', 'login', 'register', 'saveRequest', 'saveLogbook', 'saveDiary', 'setHours', 'evalLink', 'getFile', 'inbox', 'list', 'view', 'get', 'shareKey']);
+
+export const post = async <T = any>(body: Record<string, unknown>, timeout?: number): Promise<T> => {
+  const init: RequestInit = {
     method: 'POST',
-    redirect: 'follow',
     // text/plain avoids a CORS preflight, which Apps Script does not answer
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify(body),
-  });
-  return res.json();
+  };
+  const repeatable = !body.op ? !['upload', 'translate'].includes(String(body.type)) : REPEATABLE.has(String(body.op));
+  for (let turn = 0; ; turn++) {
+    try {
+      const r: any = await request(SHEET_API_URL, init, timeout);
+      // Many people saving at the same moment: nothing was saved yet, so wait a little and send it again
+      if (r?.message !== 'busy' || r?.status !== 'error' || body.op === 'register' || turn >= 2) return r;
+      await pause(1500 + turn * 2000 + Math.random() * 1500);
+    } catch (err) {
+      if (!repeatable || turn >= 1 || (err as NetError).kind !== 'server') throw err;
+      await pause(1200);
+    }
+  }
+};
+
+/** What to tell the person when a call failed. */
+export const netText = (err: unknown, th = true): string => {
+  const kind = err instanceof NetError ? err.kind : 'server';
+  if (kind === 'offline') return th ? 'ไม่มีอินเทอร์เน็ต กรุณาเชื่อมต่อแล้วลองใหม่' : 'You are offline. Please connect and try again.';
+  if (kind === 'timeout') return th ? 'ระบบใช้เวลานานกว่าปกติ กรุณาลองใหม่อีกครั้ง' : 'This is taking longer than usual. Please try again.';
+  return th ? 'เชื่อมต่อระบบไม่ได้ กรุณาลองใหม่อีกครั้ง' : 'Could not reach the system. Please try again.';
 };
 
 /* ------------------------------------------------------------------ */
-/* Student session (token lives 6 h on the server)                     */
+/* Student session (6 h, or 30 days with "stay signed in")              */
 /* ------------------------------------------------------------------ */
 
 const SESSION_KEY = 'wise_student_session';
 export interface StudentSession { token: string; studentId: string }
 
-export const loadSession = (): StudentSession | null => {
-  try { const s = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); return s && s.token ? s : null; } catch { return null; }
+const readSession = (raw: string | null): StudentSession | null => {
+  const s = readJson<StudentSession | null>(raw, null);
+  return s && s.token && s.studentId ? s : null;
 };
-export const saveSession = (s: StudentSession | null) => {
-  try { if (s) localStorage.setItem(SESSION_KEY, JSON.stringify(s)); else localStorage.removeItem(SESSION_KEY); } catch { /* storage blocked */ }
+/** Kept on the device only after "stay signed in"; otherwise it ends when the browser tab is closed. */
+export const loadSession = (): StudentSession | null => readSession(tabStore.get(SESSION_KEY)) || readSession(device.get(SESSION_KEY));
+/** keep: true = stay signed in, false = this tab only, left out = as it was */
+export const saveSession = (s: StudentSession | null, keep = !!device.get(SESSION_KEY)) => {
+  tabStore.del(SESSION_KEY); device.del(SESSION_KEY);
+  if (s) (keep ? device : tabStore).set(SESSION_KEY, JSON.stringify(s));
+};
+/** Another tab signed in or out on this device. */
+export const isSessionChange = (e: StorageEvent) => e.key === SESSION_KEY || e.key === null;
+
+/** Earlier versions kept staff passwords, the student list and student records in the browser. Remove them. */
+export const clearOldPrivateData = () => {
+  try {
+    const s = loadSession();
+    if (s && s.token.startsWith('sid:')) saveSession(null);
+    Object.keys(localStorage)
+      .filter(k => /^wise_(bundle_|photo_|admin_passwords$|admin_hashes$|student_statuses$)/.test(k))
+      .forEach(k => localStorage.removeItem(k));
+  } catch { /* storage blocked */ }
 };
 
-export const studentCall = (op: string, data: Record<string, unknown> = {}) => post({ type: 'student', op, ...data });
+export const studentCall = (op: string, data: Record<string, unknown> = {}, timeout?: number): Promise<any> => post({ type: 'student', op, ...data }, timeout);
 
 /* ------------------------------------------------------------------ */
-/* Staff key (the password used to sign in, checked by the server)     */
+/* Staff session (a token from the server, never the password)         */
 /* ------------------------------------------------------------------ */
 
 const ADMIN_KEY = 'wise_admin_key';
-export const getAdminKey = () => { try { return sessionStorage.getItem(ADMIN_KEY) || ''; } catch { return ''; } };
+
+export const getAdminKey = () => {
+  return tabStore.get(ADMIN_KEY) || '';
+};
 export const setAdminKey = (k: string | null) => {
-  try { if (k) sessionStorage.setItem(ADMIN_KEY, k); else sessionStorage.removeItem(ADMIN_KEY); } catch { /* storage blocked */ }
+  if (k) tabStore.set(ADMIN_KEY, k); else tabStore.del(ADMIN_KEY);
 };
-export const getCachedAdminHashes = (): string[] => {
-  try { return JSON.parse(localStorage.getItem('wise_admin_hashes') || '[]'); } catch { return []; }
+export const adminCall = (op: string, data: Record<string, unknown> = {}, timeout?: number) => post({ type: 'studentAdmin', op, adminKey: getAdminKey(), ...data }, timeout);
+
+/** Key inside a link shared with lecturers: #?view=summary&k=... */
+export const getShareKey = () => new URLSearchParams(window.location.hash.replace(/^#\??/, '')).get('k') || '';
+/** What this browser may use to read student names: a staff session, a shared link, or nothing. */
+export const viewerAuth = (): { adminKey: string } | { shareKey: string } | null => {
+  const adminKey = getAdminKey(), shareKey = getShareKey();
+  return shareKey ? { shareKey } : adminKey ? { adminKey } : null;
 };
-export const setCachedAdminHashes = (hashes: string[]) => {
-  try { localStorage.setItem('wise_admin_hashes', JSON.stringify(hashes)); } catch {}
-};
-export const sha256 = async (message: string): Promise<string> => {
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    try {
-      const msgBuffer = new TextEncoder().encode(message);
-      const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
-      const hashArray = Array.from(new Uint8Array(hashBuffer));
-      return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-    } catch {}
-  }
-  return '';
-};
-export const adminCall = (op: string, data: Record<string, unknown> = {}) => post({ type: 'studentAdmin', op, adminKey: getAdminKey(), ...data });
 
 /* ------------------------------------------------------------------ */
 /* Evaluation scoring (mirrors code.gs)                                */

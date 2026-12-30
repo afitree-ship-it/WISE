@@ -1,52 +1,40 @@
 
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { 
-  Language, 
-  UserRole, 
-  Major, 
-  InternshipSite, 
-  DocumentForm, 
-  FormCategory, 
+import React, { Suspense, useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import {
+  Language,
+  UserRole,
+  Major,
+  InternshipSite,
+  DocumentForm,
   ScheduleEvent,
   LocalizedString,
   StudentStatusRecord,
   SiteSettings
 } from './types';
-import { SHEET_API_URL } from './config';
+import { SHEET_API_URL, withCacheBust } from './config';
 import { parseChecklist } from './checklist';
-import { backendHasStudents, post as apiPost, getAdminKey, setAdminKey, parseCriteria, getCachedAdminHashes, setCachedAdminHashes, sha256 } from './studentApi';
-import EvaluationPage from './components/student/EvaluationPage';
+import { backendHasStudents, clearOldPrivateData, post as apiPost, request, getAdminKey, setAdminKey, parseCriteria, viewerAuth, isoOf } from './studentApi';
 import { fetchLive, saveSupervisor, LiveRow, FieldLock, LiveSnapshot } from './liveSync';
 import { useLiveSupervisors } from './useLiveSupervisors';
-import DashboardPage from './DashboardPage';
-import { TRANSLATIONS, INITIAL_SITES, INITIAL_FORMS, INITIAL_SCHEDULE, INITIAL_STUDENT_STATUSES } from './constants';
-import StudentPortal from './components/StudentPortal';
-import LanguageSwitcher from './components/LanguageSwitcher';
+import { TRANSLATIONS } from './constants';
+import type { LoginMode } from './components/student/StudentLogin';
+import type { AdminAccount, SaveShared } from './AdminPanel';
 import LandingPage from './LandingPage';
-import AdminPanel from './AdminPanel';
-import SummaryPage from './SummaryPage';
-import { 
-  LogOut, 
-  Search, 
-  LayoutGrid,
-  Sun,
-  Moon,
-  CalendarDays,
-  FileText,
-  Download,
-  ArrowRight,
-  Cloud,
-  RefreshCw,
-  Play,
-  Flag,
-  Files,
-  Info,
-  X,
-  Copy,
-  ClipboardList
-} from 'lucide-react';
+import { device, tabStore, readJson } from './store';
+import { lazyPage, PageLoading } from './lazyPage';
+import { Copy, ClipboardList, LogOut, Moon, RefreshCw, Sun } from 'lucide-react';
+import LanguageSwitcher from './components/LanguageSwitcher';
 
-const CACHE_KEY = "wise_portal_last_sync";
+// The landing page loads first; everything else arrives when it is opened
+const loadPortal = () => import('./components/StudentPortal');
+const StudentPortal = lazyPage(loadPortal);
+const AdminPanel = lazyPage(() => import('./AdminPanel'));
+const SummaryPage = lazyPage(() => import('./SummaryPage'));
+const DashboardPage = lazyPage(() => import('./DashboardPage'));
+const EvaluationPage = lazyPage(() => import('./components/student/EvaluationPage'));
+
+const PUBLIC_KEY = "wise_public_v2"; // last sites, dates and documents, shown while the new copy loads
+const OLD_KEYS = ["wise_sites", "wise_schedules", "wise_forms", "wise_portal_last_sync"];
 const SETTINGS_KEY = "wise_site_settings";
 const DEFAULT_TITLE = "WISE - Work Integrated Science Education Unit";
 
@@ -71,45 +59,30 @@ const hashView = (): 'summary' | 'stats' | null => {
   const v = params.get('view');
   return v === 'summary' || v === 'stats' ? v : null;
 };
-const CACHE_MIN_INTERVAL = 15 * 1000; // 15 seconds cooldown between automatic background fetches
+type View = 'landing' | 'dashboard' | 'summary' | 'stats';
+/** Reloading stays on the same page; the home-screen icon (#me) opens the student's own page. */
+const startView = (): View => hashView() || (window.location.hash === '#me' || window.history.state?.view === 'dashboard' ? 'dashboard' : 'landing');
+// Rows from the public feed carry no names; they must never be written back to the sheet
+const isAnonymous = (r: any) => String(r?.id || '').startsWith('anon-');
+// How old the data may be before coming back to the page loads it again
+const FRESH_STAFF = 15 * 1000, FRESH_PUBLIC = 3 * 60 * 1000;
+interface PublicData { sites?: InternshipSite[]; schedules?: ScheduleEvent[]; forms?: DocumentForm[] }
 
 const App: React.FC = () => {
   const [lang, setLang] = useState<Language>(() => {
-    try {
-      const savedLang = localStorage.getItem('wise_portal_lang');
-      const validLangs = Object.values(Language);
-      if (savedLang && validLangs.includes(savedLang as Language)) {
-        return savedLang as Language;
-      }
-    } catch (e) {
-      console.warn("Storage access failed during initialization:", e);
-    }
-    return Language.TH;
+    const saved = device.get('wise_portal_lang') as Language | null;
+    return saved && Object.values(Language).includes(saved) ? saved : Language.TH;
   });
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => (device.get('wise_portal_theme') === 'dark' ? 'dark' : 'light'));
 
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    try {
-      const savedTheme = localStorage.getItem('wise_portal_theme');
-      return (savedTheme === 'dark' || savedTheme === 'light') ? savedTheme : 'light';
-    } catch (e) {
-      return 'light';
-    }
-  });
+  const [viewState, setViewState] = useState<View>(startView);
 
-  const [viewState, setViewState] = useState<'landing' | 'dashboard' | 'summary' | 'stats'>(() => hashView() || 'landing');
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>(() => readJson(device.get(SETTINGS_KEY), {}));
+  const [role, setRole] = useState<UserRole>(() => (tabStore.get('wise_role') === UserRole.ADMIN && getAdminKey() ? UserRole.ADMIN : UserRole.STUDENT));
 
-  const [siteSettings, setSiteSettings] = useState<SiteSettings>(() => {
-    try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch { return {}; }
-  });
-  
-  const [role, setRole] = useState<UserRole>(() => {
-    const savedRole = sessionStorage.getItem('wise_role');
-    return (savedRole as UserRole) || UserRole.STUDENT;
-  });
-  
   const [contextMenu, setContextMenu] = useState<{ x: number, y: number, visible: boolean }>({ x: 0, y: 0, visible: false });
   const [activeElement, setActiveElement] = useState<HTMLElement | null>(null);
-  const [openStudentLogin, setOpenStudentLogin] = useState(false);
+  const [studentLoginMode, setStudentLoginMode] = useState<LoginMode | null>(null);
 
   // Data States
   const sanitizeData = useCallback((data: any[], prefix: string) => {
@@ -130,108 +103,62 @@ const App: React.FC = () => {
     });
   }, []);
 
-  const [sites, setSites] = useState<InternshipSite[]>(() => {
-    try {
-      const saved = localStorage.getItem('wise_sites');
-      const data = saved ? JSON.parse(saved) : INITIAL_SITES;
-      return sanitizeData(data, 'site');
-    } catch (e) {
-      console.warn("Failed to parse saved sites:", e);
-      return sanitizeData(INITIAL_SITES, 'site');
-    }
-  });
-  const [studentStatuses, setStudentStatuses] = useState<StudentStatusRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem('wise_student_statuses');
-      const data = saved ? JSON.parse(saved) : INITIAL_STUDENT_STATUSES;
-      return sanitizeData(data, 'st');
-    } catch (e) {
-      console.warn("Failed to parse saved student statuses:", e);
-      return sanitizeData(INITIAL_STUDENT_STATUSES, 'st');
-    }
-  });
-  const [schedules, setSchedules] = useState<ScheduleEvent[]>(() => {
-    try {
-      const saved = localStorage.getItem('wise_schedules');
-      const data = saved ? JSON.parse(saved) : INITIAL_SCHEDULE;
-      return sanitizeData(data, 'sch');
-    } catch (e) {
-      console.warn("Failed to parse saved schedules:", e);
-      return sanitizeData(INITIAL_SCHEDULE, 'sch');
-    }
-  });
-  const [forms, setForms] = useState<DocumentForm[]>(() => {
-    try {
-      const saved = localStorage.getItem('wise_forms');
-      const data = saved ? JSON.parse(saved) : INITIAL_FORMS;
-      return sanitizeData(data, 'frm');
-    } catch (e) {
-      console.warn("Failed to parse saved forms:", e);
-      return sanitizeData(INITIAL_FORMS, 'frm');
-    }
-  });
-  // Kept in memory only: staff passwords are never cached on the device
-  const [adminPasswords, setAdminPasswords] = useState<string[]>([]);
+  // Real data only: an example list here would look like real companies and dates when the server cannot be reached
+  const [saved] = useState<PublicData>(() => readJson(device.get(PUBLIC_KEY), {}));
+  const [sites, setSites] = useState<InternshipSite[]>(() => sanitizeData(saved.sites || [], 'site'));
+  const [schedules, setSchedules] = useState<ScheduleEvent[]>(() => sanitizeData(saved.schedules || [], 'sch'));
+  const [forms, setForms] = useState<DocumentForm[]>(() => sanitizeData(saved.forms || [], 'frm'));
+  const [studentStatuses, setStudentStatuses] = useState<StudentStatusRecord[]>([]);
+  // Who has a staff password; the passwords themselves never leave the server
+  const [admins, setAdmins] = useState<AdminAccount[]>([]);
 
   const [isLoading, setIsLoading] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [dataVersion, setDataVersion] = useState<string>(() => {
-    try { return localStorage.getItem('wise_data_version') || '0'; } catch { return '0'; }
-  });
-  const [lastSync, setLastSync] = useState<number | null>(() => {
-    const saved = localStorage.getItem(CACHE_KEY);
-    return saved ? parseInt(saved) : null;
-  });
+  const [dataVersion, setDataVersion] = useState<string>('0');
+  const [lastSync, setLastSync] = useState<number | null>(null);
+  // null = the first load has not finished; false = the last load failed
+  const [online, setOnline] = useState<boolean | null>(null);
   const [activeMajor, setActiveMajor] = useState<Major | 'all'>('all');
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Utility for resilient fetching from Google Apps Script
-  const fetchWithRetry = async (url: string, options: RequestInit = {}, retries = 3): Promise<Response> => {
-    try {
-      const response = await fetch(url, {
-        ...options,
-        redirect: 'follow', // Crucial for GAS Web Apps
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return response;
-    } catch (err) {
-      if (retries > 0) {
-        await new Promise(r => setTimeout(r, 500));
-        return fetchWithRetry(url, options, retries - 1);
-      }
-      throw err;
-    }
-  };
-
   // Values this browser just saved; ignore stale remote values for a short while
   const recentLocal = useRef<Record<string, { value: string; at: number }>>({});
+  const [shareDenied, setShareDenied] = useState(false);
   const isFetchingRef = useRef(false);
   const hasDataRef = useRef(false);
   hasDataRef.current = studentStatuses.length > 0 || sites.length > 0;
+  const lastSyncRef = useRef(0);
 
   const fetchFromSheets = useCallback(async (force = false) => {
     if (!SHEET_API_URL || isFetchingRef.current) return;
 
-    const now = Date.now();
-    const lastSyncTime = localStorage.getItem(CACHE_KEY);
-    if (!force && lastSyncTime && (now - parseInt(lastSyncTime, 10)) < CACHE_MIN_INTERVAL) {
-      return;
-    }
+    if (!force && Date.now() - lastSyncRef.current < (getAdminKey() ? FRESH_STAFF : FRESH_PUBLIC)) return;
 
     isFetchingRef.current = true;
     if (!hasDataRef.current) {
       setIsLoading(true);
     }
     try {
-      // Add cache buster to URL
-      const url = `${SHEET_API_URL}${SHEET_API_URL.includes('?') ? '&' : '?'}cache_bust=${now}`;
-      const response = await fetchWithRetry(url);
-      const cloudData = await response.json();
-      
-      if (cloudData.version) {
-        setDataVersion(String(cloudData.version));
-        try { localStorage.setItem('wise_data_version', String(cloudData.version)); } catch {}
+      const cloudData = await request<any>(withCacheBust(SHEET_API_URL));
+      if (!cloudData || !Array.isArray(cloudData.sites)) throw new Error('unexpected answer');
+
+      // Staff and shared links read the full list separately; the public feed has no names
+      const auth = viewerAuth();
+      if (auth) {
+        const full = await apiPost({ type: 'staffData', ...auth });
+        if (full?.status === 'unauthorized') {
+          cloudData.studentStatuses = [];
+          if ('adminKey' in auth) window.dispatchEvent(new Event('wise-admin-unauthorized'));
+          else setShareDenied(true);
+        } else {
+          cloudData.studentStatuses = Array.isArray(full?.studentStatuses) ? full.studentStatuses : undefined;
+          setShareDenied(false);
+        }
+        // Signed in or out while this was loading: these rows belong to the other view
+        if (JSON.stringify(auth) !== JSON.stringify(viewerAuth())) cloudData.studentStatuses = undefined;
       }
+
+      if (cloudData.version) setDataVersion(String(cloudData.version));
       if (cloudData.sites) setSites(sanitizeData(cloudData.sites, 'site'));
       if (cloudData.schedules) setSchedules(sanitizeData(cloudData.schedules, 'sch'));
       if (cloudData.forms) setForms(sanitizeData(cloudData.forms, 'frm'));
@@ -247,141 +174,75 @@ const App: React.FC = () => {
           });
         });
       }
-      if (cloudData.admins && Array.isArray(cloudData.admins)) {
-        const passwords = cloudData.admins
-          .map((a: any) => String(a.password || '').trim())
-          .filter((p: string) => p.length > 0);
-        setAdminPasswords(passwords);
-      }
-      if (Array.isArray(cloudData.adminHashes)) {
-        setCachedAdminHashes(cloudData.adminHashes);
-      }
       if (Array.isArray(cloudData.settings)) {
         setSiteSettings(settingsFromRows(cloudData.settings));
       }
 
-      const syncTime = Date.now();
-      setLastSync(syncTime);
-      localStorage.setItem(CACHE_KEY, syncTime.toString());
+      lastSyncRef.current = Date.now();
+      setLastSync(lastSyncRef.current);
+      setOnline(true);
+      device.set(PUBLIC_KEY, JSON.stringify({ sites: cloudData.sites, schedules: cloudData.schedules, forms: cloudData.forms }));
     } catch (error) {
       console.error("Failed to fetch from Google Sheets:", error);
+      setOnline(false);
     } finally {
       setIsLoading(false);
       isFetchingRef.current = false;
     }
   }, [sanitizeData]);
 
-  const formatStudentStatusForSync = (record: StudentStatusRecord) => {
-    // Key order mapped to Google Sheets columns:
-    // id, studentId, name, status, major, internshipType, location, position, term, academicYear, startDate, endDate, lastUpdated, remarks, supervisor
-    return {
-      id: record.id,
-      studentId: record.studentId,
-      name: record.name,
-      status: record.status,
-      major: record.major,
-      internshipType: record.internshipType,
-      location: record.location || '',
-      position: record.position || '',
-      term: record.term || '',
-      academicYear: record.academicYear || '',
-      startDate: record.startDate || '',
-      endDate: record.endDate || '',
-      lastUpdated: record.lastUpdated,
-      remarks: record.remarks || '',
-      supervisor: record.supervisor || ''
-    };
-  };
-
-  const syncToSheets = useCallback(async (type: string, data: any[], action: 'all' | 'add' | 'update' | 'delete' = 'all', item?: any) => {
-    if (!SHEET_API_URL) return;
+  /**
+   * Saves one change to a shared list. The answer says whether it is really in the sheet; if it is not,
+   * the list is loaded again so the screen never shows something that was not saved.
+   */
+  const saveShared: SaveShared = useCallback(async (type, action, payload) => {
+    if ((payload.items || []).some(isAnonymous)) return { ok: false, message: 'anonymous rows' };
     setIsSyncing(true);
     try {
-      let finalData = data;
-      let finalItem = item;
-
-      // Format data if it's studentStatuses to ensure column order
-      if (type === 'studentStatuses') {
-        if (action === 'all' && Array.isArray(data)) {
-          finalData = data.map(formatStudentStatusForSync);
-        } else if (item) {
-          finalItem = formatStudentStatusForSync(item as StudentStatusRecord);
-        }
-      }
-
-      // Create payload based on action type
-      // Writes carry the staff key; the server rejects them without it
-      const payload = action === 'all'
-        ? { type, data: finalData, adminKey: getAdminKey() }
-        : { type, action, item: finalItem, adminKey: getAdminKey() };
-
-      // Use text/plain to avoid CORS preflight (OPTIONS request) which GAS doesn't handle well
-      const res = await fetchWithRetry(SHEET_API_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'text/plain;charset=utf-8',
-        },
-        body: JSON.stringify(payload),
-      });
-      const result = await res.json().catch(() => null);
-      if (result?.status === 'unauthorized') {
-        window.dispatchEvent(new Event('wise-admin-unauthorized'));
-        return;
-      }
-      if (result?.version) {
-        setDataVersion(String(result.version));
-        try { localStorage.setItem('wise_data_version', String(result.version)); } catch {}
-      }
-      const syncTime = Date.now();
-      setLastSync(syncTime);
-      localStorage.setItem(CACHE_KEY, syncTime.toString());
+      const r = await apiPost<any>({ type, action, ...payload, adminKey: getAdminKey() });
+      if (r?.status === 'unauthorized') { window.dispatchEvent(new Event('wise-admin-unauthorized')); return { ok: false, message: 'unauthorized' }; }
+      if (r?.status !== 'success') { fetchFromSheets(true); return { ok: false, message: String(r?.message || '') }; }
+      if (r.version) setDataVersion(String(r.version));
+      setLastSync(Date.now());
+      return { ok: true, message: '', data: r };
     } catch (error) {
-      console.error(`Failed to sync ${type} (${action}) to Google Sheets:`, error);
+      console.error(`Failed to save ${type} (${action}):`, error);
+      fetchFromSheets(true);
+      return { ok: false, message: 'network', error };
     } finally {
       setIsSyncing(false);
     }
-  }, []);
+  }, [fetchFromSheets]);
 
   useEffect(() => {
-    // Force immediate fetch upon entering the site so visitors see real-time synced data instantly
     fetchFromSheets(true);
-
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        fetchFromSheets(true);
-      }
-    };
-    const handleFocus = () => {
-      fetchFromSheets(true);
-    };
-
-    window.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('focus', handleFocus);
+    const again = () => { if (document.visibilityState === 'visible') fetchFromSheets(); };
+    const back = () => fetchFromSheets(true); // the phone found a signal again
+    document.addEventListener('visibilitychange', again);
+    window.addEventListener('focus', again);
+    window.addEventListener('online', back);
     return () => {
-      window.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', again);
+      window.removeEventListener('focus', again);
+      window.removeEventListener('online', back);
     };
   }, [fetchFromSheets]);
 
   useEffect(() => {
     const handleContextMenu = (e: MouseEvent) => {
+      // Fingers and pens keep the phone's own copy and paste menu
+      const pointer = (e as PointerEvent).pointerType;
+      if (pointer ? pointer !== 'mouse' : window.matchMedia('(pointer: coarse)').matches) return;
       e.preventDefault();
       setContextMenu({ x: e.clientX, y: e.clientY, visible: true });
       setActiveElement(e.target as HTMLElement);
     };
     const handleClick = () => setContextMenu(prev => ({ ...prev, visible: false }));
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'F12') e.preventDefault();
-      if (e.ctrlKey && e.shiftKey && (e.key === 'I' || e.key === 'J' || e.key === 'C')) e.preventDefault();
-      if (e.ctrlKey && e.key === 'u') e.preventDefault();
-    };
     document.addEventListener('contextmenu', handleContextMenu);
     document.addEventListener('click', handleClick);
-    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('contextmenu', handleContextMenu);
       document.removeEventListener('click', handleClick);
-      document.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
 
@@ -406,9 +267,11 @@ const App: React.FC = () => {
   useEffect(() => {
     // Check initial search params/hash
     const initial = hashView();
-    if (initial) setViewState(initial);
-
-    window.history.replaceState({ view: window.history.state?.view || 'landing' }, '');
+    if (window.location.hash === '#me') {
+      // The landing page sits underneath, so the phone's back button leads there
+      window.history.replaceState({ view: 'landing' }, '', window.location.pathname);
+      window.history.pushState({ view: 'dashboard' }, '');
+    } else if (initial || !window.history.state?.view) window.history.replaceState({ view: initial || 'landing' }, '');
     const handlePopState = (event: PopStateEvent) => {
       setViewState(hashView() || event.state?.view || 'landing');
     };
@@ -430,38 +293,36 @@ const App: React.FC = () => {
     };
   }, []);
 
-  useEffect(() => { localStorage.setItem('wise_portal_lang', lang); }, [lang]);
+  useEffect(() => { device.set('wise_portal_lang', lang); document.documentElement.lang = lang; }, [lang]);
 
   useEffect(() => {
     const root = window.document.documentElement;
     if (theme === 'dark') root.classList.add('dark');
     else root.classList.remove('dark');
-    localStorage.setItem('wise_portal_theme', theme);
+    device.set('wise_portal_theme', theme);
   }, [theme]);
 
-  useEffect(() => { localStorage.setItem('wise_student_statuses', JSON.stringify(studentStatuses)); }, [studentStatuses]);
-  useEffect(() => { localStorage.setItem('wise_sites', JSON.stringify(sites)); }, [sites]);
-  useEffect(() => { localStorage.setItem('wise_schedules', JSON.stringify(schedules)); }, [schedules]);
-  useEffect(() => { localStorage.setItem('wise_forms', JSON.stringify(forms)); }, [forms]);
-  // Older versions cached staff passwords here; remove them
-  useEffect(() => { try { localStorage.removeItem('wise_admin_passwords'); } catch { /* storage blocked */ } }, []);
   // Wake the Apps Script backend early, so signing in does not wait for a cold start
-  useEffect(() => { backendHasStudents(); }, []);
+  useEffect(() => { clearOldPrivateData(); OLD_KEYS.forEach(device.del); backendHasStudents(); }, []);
+
+  // Get the next page ready while the landing page is being read
+  useEffect(() => {
+    if (viewState !== 'landing' || (navigator as any).connection?.saveData) return;
+    const t = setTimeout(() => { loadPortal().catch(() => {}); }, 2500);
+    return () => clearTimeout(t);
+  }, [viewState]);
 
   // After a page reload in a staff session, fetch the staff list again with the session key
   useEffect(() => {
-    if (role !== UserRole.ADMIN || adminPasswords.length || !getAdminKey()) return;
-    backendHasStudents().then(ok => {
-      if (!ok) return;
-      apiPost({ type: 'adminLogin', password: getAdminKey() })
-        .then(r => { if (r?.status === 'success' && Array.isArray(r.admins)) setAdminPasswords(r.admins.map((p: any) => String(p))); })
-        .catch(() => {});
-    });
+    if (role !== UserRole.ADMIN || !getAdminKey()) return;
+    apiPost({ type: 'adminLogin', adminKey: getAdminKey() })
+      .then(r => { if (r?.status === 'success' && Array.isArray(r.admins)) setAdmins(r.admins); else if (r?.status === 'unauthorized') window.dispatchEvent(new Event('wise-admin-unauthorized')); })
+      .catch(() => {});
   }, [role]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Branding: persist and apply favicon + tab title
   useEffect(() => {
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(siteSettings)); } catch { /* quota */ }
+    device.set(SETTINGS_KEY, JSON.stringify(siteSettings));
     document.title = siteSettings.siteTitle?.trim() || DEFAULT_TITLE;
     let link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
     if (siteSettings.favicon) {
@@ -472,7 +333,7 @@ const App: React.FC = () => {
       }
       link.href = siteSettings.favicon;
     } else if (link) {
-      link.remove();
+      link.href = '/icons/icon-192.png';
     }
   }, [siteSettings]);
 
@@ -481,10 +342,13 @@ const App: React.FC = () => {
   // The server refused a write: the staff session is missing or the password changed
   useEffect(() => {
     const onUnauthorized = () => {
-      alert('เซสชันผู้ดูแลหมดอายุ กรุณาเข้าสู่ระบบใหม่ (การแก้ไขล่าสุดยังไม่ถูกบันทึก)');
+      if (!getAdminKey()) return; // already signed out by an earlier refusal
+      alert('หมดเวลาการใช้งานของเจ้าหน้าที่ กรุณาเข้าสู่ระบบใหม่ (การแก้ไขล่าสุดอาจยังไม่ถูกบันทึก)');
       setAdminKey(null);
+      setAdmins([]);
+      setStudentStatuses([]);
       setRole(UserRole.STUDENT);
-      sessionStorage.removeItem('wise_role');
+      tabStore.del('wise_role');
       setViewState('landing');
     };
     window.addEventListener('wise-admin-unauthorized', onUnauthorized);
@@ -500,16 +364,15 @@ const App: React.FC = () => {
   }, []);
 
   const saveSiteSettings = useCallback(async (next: SiteSettings) => {
-    setSiteSettings(next);
-    await syncToSheets('settings', [
-      { key: 'logo', value: next.logo || '' },
-      { key: 'favicon', value: next.favicon || '' },
-      { key: 'siteTitle', value: next.siteTitle || '' },
-      { key: 'heroEmblem', value: next.heroEmblem || '' },
-      { key: 'checklist', value: next.checklist?.length ? JSON.stringify(next.checklist) : '' },
-      { key: 'evalCriteria', value: next.evalCriteria?.length ? JSON.stringify(next.evalCriteria) : '' },
-    ], 'all');
-  }, [syncToSheets]);
+    const text: Record<string, string> = {
+      logo: next.logo || '', favicon: next.favicon || '', siteTitle: next.siteTitle || '', heroEmblem: next.heroEmblem || '',
+      checklist: next.checklist?.length ? JSON.stringify(next.checklist) : '',
+      evalCriteria: next.evalCriteria?.length ? JSON.stringify(next.evalCriteria) : '',
+    };
+    const result = await saveShared('settings', '', { data: Object.entries(text).map(([key, value]) => ({ key, value })) });
+    if (result.ok) setSiteSettings(next);
+    return result;
+  }, [saveShared]);
 
   /* ---------------- Live supervisor sync + field locks ---------------- */
 
@@ -538,9 +401,10 @@ const App: React.FC = () => {
 
   const handleLiveSnapshot = useCallback((snap: LiveSnapshot) => {
     if (snap.unchanged) return;
+    // Requested before a sign-in or sign-out: these rows belong to the other view
+    if ((snap.studentStatuses || []).some(r => isAnonymous(r) === !!viewerAuth())) return;
     if (snap.version) {
       setDataVersion(String(snap.version));
-      try { localStorage.setItem('wise_data_version', String(snap.version)); } catch {}
     }
 
     if (Array.isArray(snap.studentStatuses) && snap.studentStatuses.length > 0) {
@@ -584,8 +448,10 @@ const App: React.FC = () => {
   }, [sanitizeData, fetchFromSheets]);
 
   const live = useLiveSupervisors({
-    enabled: true,
-    intervalMs: 3500,
+    // Only screens where several people type at once need this. Students and visitors do not poll at all:
+    // Google allows 30 requests at the same moment, and one open page used to send one every 3.5 seconds.
+    enabled: viewState === 'summary' ? !!viewerAuth() && !shareDenied : role === UserRole.ADMIN && viewState === 'dashboard',
+    intervalMs: viewState === 'summary' || adminLiveActive ? 5000 : 45000,
     currentVersion: dataVersion,
     onSnapshot: handleLiveSnapshot,
     onRows: mergeLiveRows,
@@ -613,7 +479,6 @@ const App: React.FC = () => {
         if (res.ok) {
           if (res.version) {
             setDataVersion(String(res.version));
-            try { localStorage.setItem('wise_data_version', String(res.version)); } catch {}
           }
           return { ok: true };
         }
@@ -629,9 +494,9 @@ const App: React.FC = () => {
         setIsSyncing(false);
       }
     }
-    if (target) await syncToSheets('studentStatuses', updated, 'update', target);
-    return { ok: true };
-  }, [studentStatuses, liveSupported, syncToSheets]);
+    if (!target || !getAdminKey()) { fetchFromSheets(true); return { ok: false }; }
+    return { ok: (await saveShared('studentStatuses', 'update', { items: [{ id: target.id, supervisor: name, lastUpdated: Date.now() }] })).ok };
+  }, [studentStatuses, liveSupported, saveShared, fetchFromSheets]);
 
   const currentT = useMemo(() => {
     const t = TRANSLATIONS[lang];
@@ -641,77 +506,50 @@ const App: React.FC = () => {
   const isRtl = lang === Language.AR;
 
   const handleAdminLogin = async (password: string): Promise<boolean> => {
-    if (!password) return false;
-    const normalizedPassword = password.trim();
-
-    // 1. Instant check against memory passwords (0 ms)
-    if (adminPasswords.length > 0 && adminPasswords.includes(normalizedPassword)) {
-      setAdminKey(normalizedPassword);
+    const pass = password.trim();
+    if (!pass) return false;
+    setIsSyncing(true);
+    try {
+      const r = await apiPost({ type: 'adminLogin', password: pass });
+      if (r?.status !== 'success' || !r.token) {
+        if (r?.message && r.message !== 'wrong_password') throw new Error(r.message);
+        return false;
+      }
+      setStudentStatuses([]); // drop the rows without names before the full list arrives
+      setAdminKey(r.token);
+      setAdmins(Array.isArray(r.admins) ? r.admins : []);
       setRole(UserRole.ADMIN);
-      sessionStorage.setItem('wise_role', UserRole.ADMIN);
+      tabStore.set('wise_role', UserRole.ADMIN);
       setViewState('dashboard');
       window.history.pushState({ view: 'dashboard' }, '');
+      isFetchingRef.current = false;
+      fetchFromSheets(true);
       return true;
-    }
-
-    // 2. Instant check against cached SHA-256 hashes (0 ms)
-    try {
-      const hash = await sha256(normalizedPassword);
-      const cachedHashes = getCachedAdminHashes();
-      if (hash && cachedHashes.length > 0 && cachedHashes.includes(hash)) {
-        setAdminKey(normalizedPassword);
-        setRole(UserRole.ADMIN);
-        sessionStorage.setItem('wise_role', UserRole.ADMIN);
-        setViewState('dashboard');
-        window.history.pushState({ view: 'dashboard' }, '');
-        return true;
-      }
-    } catch (e) {}
-
-    // 3. Direct server verification (no blocking probe)
-    try {
-      setIsSyncing(true);
-      const r = await apiPost({ type: 'adminLogin', password: normalizedPassword });
-      if (r?.status === 'success') {
-        if (Array.isArray(r.admins)) setAdminPasswords(r.admins.map((p: any) => String(p)));
-        setAdminKey(normalizedPassword);
-        setRole(UserRole.ADMIN);
-        sessionStorage.setItem('wise_role', UserRole.ADMIN);
-        setViewState('dashboard');
-        window.history.pushState({ view: 'dashboard' }, '');
-        return true;
-      }
-      return false;
-    } catch (e) {
-      console.error('Admin login request failed:', e);
-      return false;
     } finally {
       setIsSyncing(false);
     }
   };
 
-  const handleEnterDashboard = () => {
-    // FIX: Always reset to STUDENT role and clear admin session when entering via the Landing Page "Start Now" button.
-    // This ensures that an Admin who navigated back to Home will be treated as a Student upon re-entering.
+  // Leaving the staff area always ends the staff session, so the next person at this screen starts signed out
+  const endStaffSession = () => {
+    const wasStaff = !!getAdminKey();
+    if (wasStaff) apiPost({ type: 'adminLogin', op: 'logout', adminKey: getAdminKey() }).catch(() => {});
+    setAdminKey(null);
+    setAdmins([]);
     setRole(UserRole.STUDENT);
-    sessionStorage.removeItem('wise_role');
-    setOpenStudentLogin(false);
-    setViewState('dashboard');
-    window.history.pushState({ view: 'dashboard' }, '');
+    tabStore.del('wise_role');
+    if (wasStaff) { setStudentStatuses([]); isFetchingRef.current = false; fetchFromSheets(true); }
   };
 
-  const handleOpenStudentLogin = () => {
-    setRole(UserRole.STUDENT);
-    sessionStorage.removeItem('wise_role');
-    setOpenStudentLogin(true);
+  const enterPortal = (mode: LoginMode | null) => {
+    endStaffSession();
+    setStudentLoginMode(mode);
     setViewState('dashboard');
     window.history.pushState({ view: 'dashboard' }, '');
   };
 
   const handleLogout = () => {
-    setAdminKey(null);
-    setRole(UserRole.STUDENT);
-    sessionStorage.removeItem('wise_role');
+    endStaffSession();
     setViewState('landing');
     if (window.history.state?.view === 'dashboard') window.history.back();
   };
@@ -733,7 +571,7 @@ const App: React.FC = () => {
   }, [schedules]);
 
   // Nearest upcoming/ongoing schedule item for the landing page
-  const today = new Date().toISOString().split('T')[0];
+  const today = isoOf(new Date());
   const upcomingEvent = sortedSchedules.find(s => (s.rawEndDate || s.rawStartDate || '') >= today);
   const nextEvent = upcomingEvent
     ? {
@@ -744,16 +582,31 @@ const App: React.FC = () => {
 
   const goLanding = () => {
     setViewState('landing');
+    const hadNames = !!viewerAuth();
     window.history.pushState({ view: 'landing' }, '', window.location.pathname);
+    if (hadNames && !viewerAuth()) { setStudentStatuses([]); fetchFromSheets(true); }
   };
 
   if (evalToken) {
-    return <EvaluationPage token={evalToken} logo={siteSettings.logo} />;
+    return <Suspense fallback={<PageLoading className="min-h-[100dvh]" />}><EvaluationPage token={evalToken} logo={siteSettings.logo} /></Suspense>;
+  }
+
+  // Names are shown only to staff and to people holding a current shared link
+  if (viewState === 'summary' && (!viewerAuth() || shareDenied)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6 bg-slate-50 dark:bg-slate-950">
+        <div className="max-w-md text-center space-y-4">
+          <h1 className="text-lg font-bold text-slate-900 dark:text-white">ลิงก์นี้ใช้ไม่ได้แล้ว</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-300">รายชื่อนักศึกษาเปิดได้เฉพาะจากลิงก์ล่าสุดของเจ้าหน้าที่ WISE กรุณาขอลิงก์ใหม่</p>
+          <button onClick={goLanding} className="h-10 px-5 rounded-lg bg-[#630330] text-white text-sm font-medium">กลับหน้าแรก</button>
+        </div>
+      </div>
+    );
   }
 
   if (viewState === 'summary') {
     return (
-      <SummaryPage
+      <Suspense fallback={<PageLoading className="min-h-[100dvh]" />}><SummaryPage
         students={studentStatuses}
         onBack={goLanding}
         onSupervisorChange={handleSupervisorChange}
@@ -764,20 +617,20 @@ const App: React.FC = () => {
         liveSupported={live.supported}
         lastLiveSync={live.lastSyncAt}
         logo={siteSettings.logo}
-      />
+      /></Suspense>
     );
   }
 
   if (viewState === 'stats') {
     return (
-      <DashboardPage
+      <Suspense fallback={<PageLoading className="min-h-[100dvh]" />}><DashboardPage
         students={studentStatuses}
         schedules={schedules}
         onBack={goLanding}
         fetchFromSheets={forceFetch}
         isLoading={isLoading}
         logo={siteSettings.logo}
-      />
+      /></Suspense>
     );
   }
 
@@ -786,9 +639,10 @@ const App: React.FC = () => {
       <>
         <LandingPage
           lang={lang} setLang={setLang} currentT={currentT} isRtl={isRtl}
-          onEnterDashboard={handleEnterDashboard}
-          onOpenStudentLogin={handleOpenStudentLogin}
-          onAdminLogin={handleAdminLogin as any}
+          onEnterDashboard={() => enterPortal(null)}
+          onStudentLogin={() => enterPortal('login')}
+          onStudentRegister={() => enterPortal('register')}
+          onAdminLogin={handleAdminLogin}
           studentStatuses={studentStatuses}
           logo={siteSettings.logo}
           favicon={siteSettings.favicon}
@@ -826,7 +680,7 @@ const App: React.FC = () => {
   ];
 
   return (
-    <div className={`${isAdmin ? 'h-[100dvh] overflow-hidden bg-slate-50 dark:bg-slate-950' : 'wp-root min-h-[100dvh]'} flex flex-col text-slate-900 dark:text-slate-100 transition-colors duration-300 ${isRtl ? 'rtl' : ''}`}>
+    <div className={`${isAdmin ? 'wa h-[100dvh] overflow-hidden bg-slate-50 dark:bg-slate-950' : 'wp-root min-h-[100dvh]'} flex flex-col text-slate-900 dark:text-slate-100 transition-colors duration-300 ${isRtl ? 'rtl' : ''}`}>
       {!isAdmin && <div className="wl-pattern wl-bg wp-pattern" aria-hidden="true" />}
       {/* Thin top progress bar */}
       {(isLoading || isSyncing) && (
@@ -839,7 +693,7 @@ const App: React.FC = () => {
       <header className="sticky top-0 z-[100] shrink-0 h-14 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800">
         <div className={`${isAdmin ? 'px-4 sm:px-6' : 'container mx-auto px-4'} h-full flex items-center justify-between gap-3`}>
           <button
-            className="flex items-center gap-2.5 group"
+            className="flex items-center gap-2.5 min-h-[44px] group"
             onClick={() => { setViewState('landing'); window.history.back(); }}
             title="กลับหน้าแรก"
           >
@@ -861,21 +715,21 @@ const App: React.FC = () => {
               <div className="hidden xl:flex items-center gap-2 h-8 px-3 rounded-lg text-xs text-slate-500 dark:text-slate-400">
                 {isLoading || isSyncing
                   ? <RefreshCw size={12} className="animate-spin text-amber-500" />
-                  : <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
-                {isLoading ? 'กำลังโหลด…' : isSyncing ? 'กำลังบันทึก…' : 'บันทึกอัตโนมัติ'}
+                  : <span className={`w-1.5 h-1.5 rounded-full ${online === false ? 'bg-rose-500' : 'bg-emerald-500'}`} />}
+                {isLoading ? 'กำลังโหลด…' : isSyncing ? 'กำลังบันทึก…' : online === false ? 'เชื่อมต่อไม่ได้' : 'ข้อมูลล่าสุดแล้ว'}
               </div>
             )}
             <LanguageSwitcher currentLang={lang} onLanguageChange={setLang} variant="dropdown" tone="light" />
             <button
               onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
-              className="w-9 h-9 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 transition"
+              className="wa-icon w-9 h-9 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 transition"
               title={theme === 'light' ? 'โหมดมืด' : 'โหมดสว่าง'}
             >
               {theme === 'light' ? <Moon size={17} /> : <Sun size={17} />}
             </button>
             <button
               onClick={handleLogout}
-              className="h-9 px-2.5 sm:px-3 flex items-center gap-2 rounded-lg text-sm font-medium text-slate-600 hover:text-rose-600 hover:bg-rose-50 dark:text-slate-300 dark:hover:text-rose-400 dark:hover:bg-rose-500/10 transition"
+              className="wa-btn h-9 min-w-[44px] justify-center px-2.5 sm:px-3 flex items-center gap-2 rounded-lg text-sm font-medium text-slate-600 hover:text-rose-600 hover:bg-rose-50 dark:text-slate-300 dark:hover:text-rose-400 dark:hover:bg-rose-500/10 transition"
               title={currentT.logout}
             >
               <LogOut size={16} />
@@ -886,6 +740,7 @@ const App: React.FC = () => {
       </header>
       )}
 
+      <Suspense fallback={<PageLoading className="flex-1" />}>
       {isAdmin ? (
         <div className="flex-1 min-h-0 flex">
           <AdminPanel
@@ -894,9 +749,10 @@ const App: React.FC = () => {
             schedules={schedules} setSchedules={setSchedules}
             forms={forms} setForms={setForms}
             currentT={currentT} lang={lang}
-            adminPasswords={adminPasswords} setAdminPasswords={setAdminPasswords}
+            admins={admins} setAdmins={setAdmins}
             fetchFromSheets={forceFetch}
-            syncToSheets={syncToSheets}
+            saveShared={saveShared}
+            online={online}
             isLoading={isLoading}
             isSyncing={isSyncing}
             lastSync={lastSync}
@@ -920,7 +776,7 @@ const App: React.FC = () => {
           theme={theme}
           onToggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}
           onLogout={handleLogout}
-          onHome={() => { setViewState('landing'); window.history.back(); }}
+          onHome={() => { setViewState('landing'); window.history.go(window.history.state?.tab ? -2 : -1); }}
           isRtl={isRtl}
           sites={sites}
           schedules={schedules}
@@ -930,9 +786,12 @@ const App: React.FC = () => {
           activeMajor={activeMajor}
           setActiveMajor={setActiveMajor}
           majorChips={majorChips}
-          initialLoginOpen={openStudentLogin}
+          initialLogin={studentLoginMode}
+          online={online}
+          onRetry={forceFetch}
         />
       )}
+      </Suspense>
       {contextMenu.visible && (
         <div className="fixed z-[9999] w-44 bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-xl shadow-xl py-1 reveal-anim overflow-hidden" style={{ top: contextMenu.y, left: contextMenu.x }}>
           <button onClick={handleCopy} className="w-full flex items-center gap-2.5 px-3.5 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"><Copy size={15} className="text-slate-400" />{lang === Language.TH ? 'คัดลอก' : 'Copy'}</button>

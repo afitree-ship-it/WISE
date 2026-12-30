@@ -1,5 +1,6 @@
 import { SHEET_API_URL } from './config';
 import { LocalizedString } from './types';
+import { getAdminKey, post, request } from './studentApi';
 
 export type Localized4 = { th: string; en: string; ar: string; ms: string };
 
@@ -11,8 +12,7 @@ let supportProbe: Promise<boolean> | null = null;
 /** Read-only check, so an older Apps Script deployment never receives an unknown POST type. */
 const backendCanTranslate = () => {
   if (!supportProbe) {
-    supportProbe = fetch(`${SHEET_API_URL}${SHEET_API_URL.includes('?') ? '&' : '?'}type=translate&_=${Date.now()}`, { redirect: 'follow' })
-      .then(r => r.json())
+    supportProbe = request(`${SHEET_API_URL}${SHEET_API_URL.includes('?') ? '&' : '?'}type=translate&_=${Date.now()}`)
       .then(j => !!(j && j.translate === true))
       .catch(() => false);
     // Re-check later if the backend was not ready (e.g. admin redeploys during the session)
@@ -26,14 +26,7 @@ export const translateTexts = async (items: Record<string, string>, source: 'th'
   if (!keys.length) return {};
   if (!(await backendCanTranslate())) return null;
   try {
-    const res = await fetch(SHEET_API_URL, {
-      method: 'POST',
-      redirect: 'follow',
-      // text/plain avoids a CORS preflight, which Apps Script does not answer
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ type: 'translate', source, items: Object.fromEntries(keys.map(k => [k, items[k]])) }),
-    });
-    const json = await res.json();
+    const json = await post<any>({ type: 'translate', adminKey: getAdminKey(), source, items: Object.fromEntries(keys.map(k => [k, items[k]])) }, 90000);
     return json && json.data && typeof json.data === 'object' ? json.data : null;
   } catch {
     return null;

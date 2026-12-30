@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { X, CheckCircle2, AlertCircle, Info, Briefcase, GraduationCap, Copy, Check } from 'lucide-react';
 import { ApplicationStatus, Major, InternshipType } from '../../types';
 
@@ -17,7 +18,7 @@ type BtnVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'subtle';
 type BtnSize = 'sm' | 'md';
 
 const btnBase =
-  'inline-flex items-center justify-center gap-2 rounded-lg font-semibold whitespace-nowrap transition active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-4';
+  'wa-btn inline-flex items-center justify-center gap-2 rounded-lg font-semibold whitespace-nowrap transition active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-4';
 
 const btnVariants: Record<BtnVariant, string> = {
   primary: 'bg-[#630330] text-white hover:bg-[#7a0b3d] shadow-sm focus-visible:ring-[#630330]/20',
@@ -37,7 +38,7 @@ export const btn = (variant: BtnVariant = 'secondary', size: BtnSize = 'md') =>
   `${btnBase} ${btnVariants[variant]} ${btnSizes[size]}`;
 
 export const iconBtn =
-  'inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-slate-200 transition';
+  'wa-icon inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-slate-200 transition';
 
 export const card = 'bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl';
 
@@ -197,13 +198,13 @@ export const Segmented = <T extends string>({
   options: { value: T; label: React.ReactNode }[];
   className?: string;
 }) => (
-  <div className={`inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 ${className}`}>
+  <div className={`wa-box inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 ${className}`}>
     {options.map((o) => (
       <button
         key={o.value}
         type="button"
         onClick={() => onChange(o.value)}
-        className={`flex-1 h-8 px-3 rounded-md text-xs font-semibold transition flex items-center justify-center gap-1.5 whitespace-nowrap ${
+        className={`wa-seg flex-1 h-8 px-3 rounded-md text-xs font-semibold transition flex items-center justify-center gap-1.5 whitespace-nowrap ${
           value === o.value
             ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
             : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
@@ -255,7 +256,9 @@ export const Modal: React.FC<ModalProps> = ({ open, onClose, title, subtitle, ic
 
   if (!open) return null;
 
-  return (
+  // Drawn at the end of the page, so the bottom bar and the header always stay behind it
+  return createPortal(
+    <div className="wa contents text-slate-900 dark:text-slate-100">
     <div
       className={`fixed inset-0 ${zIndex} flex items-end sm:items-center justify-center sm:p-4 bg-slate-950/40 backdrop-blur-[2px] wise-fade-in`}
       onMouseDown={onClose}
@@ -273,7 +276,7 @@ export const Modal: React.FC<ModalProps> = ({ open, onClose, title, subtitle, ic
             </div>
           )}
           <div className="min-w-0 flex-1">
-            <h3 className="text-base font-semibold text-slate-900 dark:text-white leading-tight">{title}</h3>
+            <h3 className="text-base font-semibold text-slate-900 dark:text-white leading-snug break-words">{title}</h3>
             {subtitle && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>}
           </div>
           <button type="button" onClick={onClose} className={iconBtn} aria-label="ปิด">
@@ -282,12 +285,14 @@ export const Modal: React.FC<ModalProps> = ({ open, onClose, title, subtitle, ic
         </header>
         <div className="flex-1 overflow-y-auto custom-scrollbar px-5 sm:px-6 py-5">{children}</div>
         {footer && (
-          <footer className="flex items-center justify-end gap-2 px-5 sm:px-6 py-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60 rounded-b-2xl">
+          <footer className="flex flex-wrap items-center justify-end gap-2 px-5 sm:px-6 pt-3.5 pb-[max(14px,env(safe-area-inset-bottom))] border-t border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60 rounded-b-2xl">
             {footer}
           </footer>
         )}
       </div>
     </div>
+    </div>,
+    document.body,
   );
 };
 
@@ -322,7 +327,7 @@ export const ToastStack: React.FC<{ toasts: ToastItem[]; onDismiss: (id: number)
         {t.kind === 'success' && <CheckCircle2 size={16} className="text-emerald-400 dark:text-emerald-600 shrink-0" />}
         {t.kind === 'error' && <AlertCircle size={16} className="text-rose-400 dark:text-rose-600 shrink-0" />}
         {t.kind === 'info' && <Info size={16} className="text-sky-400 dark:text-sky-600 shrink-0" />}
-        <span className="truncate">{t.message}</span>
+        <span className="min-w-0 break-words leading-snug">{t.message}</span>
       </div>
     ))}
   </div>

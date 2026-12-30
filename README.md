@@ -13,7 +13,17 @@ It runs entirely on free services: a static React site (for example on Vercel) a
 - Step-by-step checklist for students
 - Interface in Thai, English, Arabic and Malay; content entered in Thai is translated automatically
 
-**Students (student ID + 4–6 digit PIN)**
+**On phones and tablets**
+- Bottom bar with a glass look: tap a tab, or slide a finger along the bar and let go on the one you want
+- Home page that lists what the student has to do now, and a request form in five short steps
+- Can be added to the home screen and opened like an app
+- Buttons at least 44 px high, long names wrap instead of being cut, and the bar steps aside while the keyboard is open
+- On a slow or lost connection the page says so, keeps what was typed, and never saves the same request twice
+- Computers with a mouse keep the menu at the top (students) or on the left (staff)
+
+**Students (own account: student ID + password, approved by staff)**
+- Register from the landing page; staff approve the account before its first use
+- Send a request for an internship or co-op placement, attach PDF files or photos of documents, edit it while it is waiting, and follow the decision
 - Profile with photo and placement history
 - Logbook: organisation, location on a map, mentor, lodging, coworkers
 - Weekly diary (Monday to Sunday)
@@ -27,7 +37,12 @@ It runs entirely on free services: a static React site (for example on Vercel) a
 - Drag-and-drop upload of several PDFs at once, saved to Google Drive in folders per category
 - Drag to reorder documents
 - View each student's logbook, diary, attendance map and evaluations
-- Reset a PIN or unlock a workplace pin
+- Approve, refuse or suspend student accounts, and issue temporary passwords
+- Review placement requests: approve, send back with a note, or refuse. An approved request is added to status tracking
+- Open the files attached to a request
+- Cancel a mentor's result that looks wrong; the student then gets a new link
+- Close all lecturer links at once and make a new one
+- Unlock a workplace pin
 - Edit evaluation criteria and the student checklist
 - Branding: logo, favicon, site title
 
@@ -43,9 +58,15 @@ Google Apps Script web app (code.gs)
    └── Google Drive: uploaded PDFs and student photos
 ```
 
-- Staff writes require the staff password, which the server checks on every request. The password list is never sent to the browser.
-- Student PINs are stored as salted SHA-256 hashes. Five wrong PINs lock the account for 15 minutes.
-- Student sessions are tokens kept in Apps Script's cache for 6 hours.
+- Staff sign in with a password from the tab **รหัสผ่านเจ้าหน้าที่** (staff passwords) and get a session token. The server checks the token on every request, and removing a password ends the sessions opened with it.
+- Student passwords are stored as salted, repeated SHA-256 hashes. Five wrong passwords lock the account for 15 minutes. Changing or resetting a password signs out every other device.
+- Sessions are tokens. Normally they last up to 6 hours and end when the browser tab is closed. A student who ticks "stay signed in" stays signed in on that device for 30 days.
+- Files attached to a request go to a private Drive folder that is not shared with anyone. Only that student and the staff can open them, through the server.
+- Text typed by students is never run as a formula in the Sheet or as code in printed and exported reports.
+- The public feed has no student names, IDs, supervisors or remarks. The list shared with lecturers needs the key inside the link; staff can cancel all old links with **ปิดลิงก์เดิมและสร้างใหม่** in the share window.
+- The questions on the placement request are in `components/student/requestFields.ts`, and the server's copy is `REQUEST_FIELDS` in `code.gs`.
+- The server keeps answers in a cache for a short time. After editing the Sheet by hand, reload the Sheet once and choose **WISE → อัปเดตเว็บให้ตรงกับชีต** in its menu to show the change at once.
+- Fonts, styles and flags are served with the site, so only the map needs another server.
 - Maps use Leaflet with OpenStreetMap tiles and Nominatim search, so no map API key is needed.
 
 ## Set up your own copy
@@ -55,18 +76,34 @@ You need a Google account, Node.js 18+, and a free [Vercel](https://vercel.com) 
 ### 1. Backend (Google Sheet + Apps Script)
 
 1. Create a new Google Sheet.
-2. Open **Extensions → Apps Script**, delete the sample code, and paste in the contents of [`code.gs`](code.gs).
+2. Open **Extensions → Apps Script**, delete the sample code, and paste in the contents of [`code.gs`](code.gs). Then add a second script file (**+ → Script**) named `report` and paste in [`report.gs`](report.gs).
 3. Create a folder in Google Drive for uploads. In Apps Script open **Project Settings (⚙) → Script Properties → Add script property**, name it `DRIVE_ROOT_ID`, and paste the folder's link or ID as the value. The ID stays out of the code.
 4. Choose the function **`setupDrive`** in the toolbar and click **Run**. Google asks for permission: **Review permissions → choose your account → Allow**. If it shows "Google hasn't verified this app", click **Advanced → Go to … (unsafe)**; it is your own script. The execution log should report that the folders are ready.
 5. **Deploy → New deployment → Web app**:
    - Execute as: **Me**
    - Who has access: **Anyone**
 6. Copy the web app URL (ending in `/exec`).
-7. In the Sheet, add a tab named **`Admins`** with the header `password` in cell A1. Put one staff password per row below it.
+7. In the Sheet, add a tab named **`รหัสผ่านเจ้าหน้าที่`** with the header `รหัสผ่าน` in cell A1. Put one staff password per row below it, at least 8 characters each. A second column named `ชื่อเจ้าหน้าที่` can say whose password it is. Nobody can sign in as staff until this tab has a password.
 
-The other tabs (Sites, Schedules, Forms, StudentStatuses, Settings and the private student tabs) are created automatically the first time they are used.
+8. Open the website once, go back to the Sheet, reload it, and choose **WISE → จัดหน้าชีตใหม่ (สรุป กราฟ รายชื่อ)**. This makes the summary pages and the other tabs.
 
-When you change `code.gs` later, publish it with **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**, so the URL stays the same.
+#### The Sheet is in Thai
+
+Tab names, column headers and statuses are Thai in the Sheet, while the website uses English codes. `openTab()` in `code.gs` translates both ways, and the words are in one place (`TABS`, `HEADERS_TH`, `STATUS_TH`, `MAJOR_TH`, `TYPE_TH`). A Sheet with the older English names still works; **จัดหน้าชีตใหม่** converts it.
+
+| Tab | What it is |
+|---|---|
+| **สรุป** | Totals, four charts and a table. Pick the academic year and the term in the yellow cells |
+| **รายชื่อ** | The students for the chosen year and term (formulas, not for editing) |
+| **ข้อมูลการฝึก** | The placements. Edit here or on the website |
+| **อาจารย์นิเทศ** | Names offered in the supervisor column |
+| **คู่มือ** | What every tab is for |
+
+All other tabs are kept by the website and are hidden. **WISE → แสดงแท็บของระบบ** shows them.
+
+To go back to an older version of `code.gs`, first run `sheetToEnglish` from the Apps Script editor, because older versions only know the English names.
+
+When you change `code.gs` later, change `BACKEND_VERSION` too and publish it with **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**, so the URL stays the same. If the new version asks for permission, run **`setupDrive`** once more.
 
 ### 2. Frontend
 
@@ -96,15 +133,16 @@ The URL is still visible to anyone who opens the site's network requests, as wit
 
 ### 4. First steps in the admin panel
 
-1. Click **เจ้าหน้าที่** (Staff) on the home page and sign in with a password from the `Admins` tab.
+1. Click **เจ้าหน้าที่** (Staff) on the home page and sign in with a password from the staff password tab.
 2. Under Settings, set your logo and site title.
 3. Add schedules, placement sites and documents.
-4. Add students under Status tracking. A student can log in once their student ID appears there; they set their own PIN on first login.
+4. Students register themselves on the home page. Approve them under **บัญชีนักศึกษา** (Student accounts), and handle their requests under **คำร้อง** (Requests).
 
 ## Adapting it
 
 - **Majors, categories, statuses:** `types.ts` and `constants.ts`
-- **UI text and translations:** `constants.ts` (`TRANSLATIONS`) and `components/student/shared.tsx`
+- **UI text and translations:** `constants.ts` (`TRANSLATIONS`), `components/student/shared.tsx` and the files next to it
+- **App icon:** `public/icons` and `public/manifest.webmanifest`
 - **Colours:** the maroon and gold theme is set with Tailwind classes; search for `#630330`
 - **Evaluation criteria and the checklist:** edited in the admin panel, no code changes needed
 
@@ -112,7 +150,7 @@ The URL is still visible to anyone who opens the site's network requests, as wit
 
 - Apps Script has [daily quotas](https://developers.google.com/apps-script/guides/services/quotas). These are fine for a faculty of a few hundred students, but this is not built for thousands of concurrent users.
 - The geofence relies on the phone's GPS, which a determined user can spoof.
-- Uploaded files and photos are shared as "anyone with the link" so the site can show them.
+- Documents uploaded by staff and profile photos are shared as "anyone with the link" so the site can show them. Files attached to requests are not.
 - New student features are translated into Thai and English. Arabic and Malay fall back to English.
 
 ## Contributing
@@ -122,3 +160,9 @@ Issues and pull requests are welcome. Please test changes against your own Sheet
 ## License
 
 [MIT](LICENSE)
+
+## Credits
+
+The bottom bar (`components/GlassTabBar.tsx`) follows the look and motion of *LiquidBottomTabs* in [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) by Kyant (Apache License 2.0). It was rewritten for the web and contains none of the original Kotlin code. The bending of the page behind the glass needs a Chromium browser (Chrome, Edge, Samsung Internet). Safari on iPhone and iPad shows the same bar with blur only.
+
+Flags are from [flag-icons](https://github.com/lipis/flag-icons) (MIT). Fonts are Kanit, Anuphan, Plus Jakarta Sans, Cairo and Amiri (SIL Open Font License).

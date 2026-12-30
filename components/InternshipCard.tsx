@@ -122,7 +122,7 @@ const InternshipCard: React.FC<InternshipCardProps> = ({ site, lang }) => {
           </a>
         ) : (
           <div className="flex items-center justify-center h-11 rounded-2xl border border-dashed border-[#e5d6c0] dark:border-white/10 text-[13px] font-light text-[#a8949e]">
-            {lang === 'th' ? 'ไม่มีเว็บไซต์หลัก' : 'Official website unavailable'}
+            {lang === 'th' ? 'ไม่มีเว็บไซต์' : 'Official website unavailable'}
           </div>
         )}
       </div>

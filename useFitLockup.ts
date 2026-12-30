@@ -3,8 +3,9 @@ import { RefObject, useLayoutEffect } from 'react';
 /**
  * Sizes every [data-fit] line (and the [data-fit-rule] divider) inside the lockup
  * to the exact width of its [data-fit-target] word, e.g. the word WISE.
+ * `shown` changes when the lockup is put on the page again, so the new one is measured too.
  */
-export const useFitLockup = (ref: RefObject<HTMLElement | null>) => {
+export const useFitLockup = (ref: RefObject<HTMLElement | null>, shown = true) => {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -28,5 +29,5 @@ export const useFitLockup = (ref: RefObject<HTMLElement | null>) => {
     window.addEventListener('resize', fit);
     document.fonts?.ready.then(fit);
     return () => { ro.disconnect(); window.removeEventListener('resize', fit); };
-  }, [ref]);
+  }, [ref, shown]);
 };

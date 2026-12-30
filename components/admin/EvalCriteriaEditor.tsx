@@ -47,19 +47,19 @@ const EvalCriteriaEditor: React.FC<Props> = ({ value, onChange }) => {
 
       {cats.map((c, ci) => (
         <div key={c.id} className="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
-          <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-700">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-700">
             <span className="w-6 h-6 shrink-0 rounded-md bg-[#630330] text-white dark:bg-amber-400 dark:text-slate-900 text-xs font-bold flex items-center justify-center">{ci + 1}</span>
-            <input value={c.title} onChange={e => setCat(c.id, { title: e.target.value })} className={`${inputCls} h-9 font-semibold`} aria-label={`ชื่อด้านที่ ${ci + 1}`} />
-            <button onClick={() => addItem(c)} className={`${btn('secondary', 'sm')} shrink-0`}><Plus size={14} /> เพิ่มข้อย่อย</button>
+            <input value={c.title} onChange={e => setCat(c.id, { title: e.target.value })} className={`${inputCls} h-9 font-semibold !w-0 min-w-0 flex-1 basis-[calc(100%-40px)] sm:basis-0`} aria-label={`ชื่อด้านที่ ${ci + 1}`} />
+            <button onClick={() => addItem(c)} className={`${btn('secondary', 'sm')} shrink-0 w-full sm:w-auto`}><Plus size={14} /> เพิ่มข้อย่อย</button>
           </div>
           {items(c).length === 0 ? (
             <p className="px-4 py-3.5 text-xs text-slate-400">ยังไม่มีข้อย่อย · พี่เลี้ยงจะให้คะแนน “{c.title}” เป็น 1 ข้อ</p>
           ) : (
             <ul className="divide-y divide-slate-100 dark:divide-slate-800">
               {items(c).map((it, ii) => (
-                <li key={it.id} className="flex items-center gap-2 px-3.5 py-2">
+                <li key={it.id} className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-x-2 gap-y-1 px-3.5 py-2">
                   <span className="w-9 shrink-0 text-xs tabular-nums text-slate-400">{ci + 1}.{ii + 1}</span>
-                  <input value={it.title} onChange={e => setItem(c, it.id, e.target.value)} placeholder="เช่น ปฏิบัติงานตามที่ได้รับมอบหมายได้ถูกต้อง" className={`${inputCls} h-9 ${!it.title.trim() ? '!border-rose-300' : ''}`} aria-label={`ข้อ ${ci + 1}.${ii + 1}`} />
+                  <input value={it.title} onChange={e => setItem(c, it.id, e.target.value)} placeholder="เช่น ปฏิบัติงานตามที่ได้รับมอบหมายได้ถูกต้อง" className={`${inputCls} h-9 !w-0 min-w-0 flex-1 basis-[calc(100%-50px)] sm:basis-0 ${!it.title.trim() ? '!border-rose-300' : ''}`} aria-label={`ข้อ ${ci + 1}.${ii + 1}`} />
                   <button onClick={() => moveItem(c, ii, -1)} disabled={ii === 0} className={`${iconBtn} disabled:opacity-30`} aria-label="เลื่อนขึ้น"><ArrowUp size={15} /></button>
                   <button onClick={() => moveItem(c, ii, 1)} disabled={ii === items(c).length - 1} className={`${iconBtn} disabled:opacity-30`} aria-label="เลื่อนลง"><ArrowDown size={15} /></button>
                   <button onClick={() => removeItem(c, it.id)} className={`${iconBtn} hover:!text-rose-600`} aria-label="ลบ"><Trash2 size={15} /></button>

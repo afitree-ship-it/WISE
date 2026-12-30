@@ -27,6 +27,29 @@ export const squarePhoto = async (file: File, size = 600): Promise<string> => {
   return canvas.toDataURL('image/jpeg', 0.85);
 };
 
+/** A photo of a document, small enough to send over a phone connection and still easy to read. */
+export const documentPhoto = async (file: File, max = 2000): Promise<string> => {
+  const img = await loadImage(file);
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const k = Math.min(1, max / Math.max(iw, ih));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(iw * k)); canvas.height = Math.max(1, Math.round(ih * k));
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.85);
+};
+
+export const readDataUrl = (file: File): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(new Error('read'));
+    r.readAsDataURL(file);
+  });
+
 /**
  * Downscales an image and encodes it as a data URL small enough for one sheet cell.
  * `square` pads the image into a transparent square (for favicons).

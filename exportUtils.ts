@@ -1,6 +1,11 @@
 import { StudentStatusRecord, Major, InternshipType, ApplicationStatus } from './types';
 import { formatDateBE } from './dateUtils';
 
+const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
+/** Names, places and positions are typed by students. They go into the report as plain text, never as page code. */
+const plain = (list: StudentStatusRecord[]): StudentStatusRecord[] => list.map(s =>
+  Object.fromEntries(Object.entries(s).map(([k, v]) => [k, typeof v === 'string' ? esc(v) : v])) as unknown as StudentStatusRecord);
+
 const getMajorLabel = (m: Major): string => {
   switch (m) {
     case Major.HALAL_FOOD: return 'R&D (อาหารฮาลาล)';
@@ -22,7 +27,8 @@ const getStatusLabel = (s: ApplicationStatus): string => {
   }
 };
 
-export const exportToExcel = (students: StudentStatusRecord[], customTitle?: string) => {
+export const exportToExcel = (list: StudentStatusRecord[], customTitle?: string) => {
+  const students = plain(list);
   const title = customTitle || 'รายงานรายชื่อนักศึกษาฝึกงานและสหกิจศึกษา';
   const printDate = new Date().toLocaleDateString('th-TH', { 
     day: 'numeric', 
@@ -37,7 +43,7 @@ export const exportToExcel = (students: StudentStatusRecord[], customTitle?: str
       <th style="border: 1px solid #d1d5db; padding: 8px; min-width: 180px;">ชื่อ-นามสกุล</th>
       <th style="border: 1px solid #d1d5db; padding: 8px;">สาขาวิชา</th>
       <th style="border: 1px solid #d1d5db; padding: 8px;">ประเภท</th>
-      <th style="border: 1px solid #d1d5db; padding: 8px; min-width: 180px;">สถานที่ฝึกงาน</th>
+      <th style="border: 1px solid #d1d5db; padding: 8px; min-width: 180px;">สถานประกอบการ</th>
       <th style="border: 1px solid #d1d5db; padding: 8px;">ตำแหน่งงาน</th>
       <th style="border: 1px solid #d1d5db; padding: 8px;">ภาคเรียน</th>
       <th style="border: 1px solid #d1d5db; padding: 8px;">ปีการศึกษา</th>
@@ -51,20 +57,20 @@ export const exportToExcel = (students: StudentStatusRecord[], customTitle?: str
 
   const tableRows = students.map((s, index) => `
     <tr style="background-color: ${index % 2 === 0 ? '#ffffff' : '#f9fafb'}; height: 30px;">
-      <td style="border: 1px solid #e5e7eb; padding: 6px; text-align: center;">${index + 1}</td>
-      <td style="border: 1px solid #e5e7eb; padding: 6px; text-align: center; font-family: monospace;">'${s.studentId}'</td>
-      <td style="border: 1px solid #e5e7eb; padding: 6px; font-weight: bold;">${s.name || '-'}</td>
-      <td style="border: 1px solid #e5e7eb; padding: 6px; text-align: center;">${getMajorLabel(s.major)}</td>
-      <td style="border: 1px solid #e5e7eb; padding: 6px; text-align: center;">${s.internshipType === InternshipType.INTERNSHIP ? 'ฝึกงาน' : 'สหกิจศึกษา'}</td>
-      <td style="border: 1px solid #e5e7eb; padding: 6px;">${s.location || '-'}</td>
-      <td style="border: 1px solid #e5e7eb; padding: 6px;">${s.position || '-'}</td>
-      <td style="border: 1px solid #e5e7eb; padding: 6px; text-align: center;">${s.term || '-'}</td>
-      <td style="border: 1px solid #e5e7eb; padding: 6px; text-align: center;">${s.academicYear || '-'}</td>
-      <td style="border: 1px solid #e5e7eb; padding: 6px; text-align: center;">${formatDateBE(s.startDate)}</td>
-      <td style="border: 1px solid #e5e7eb; padding: 6px; text-align: center;">${formatDateBE(s.endDate)}</td>
-      <td style="border: 1px solid #e5e7eb; padding: 6px; text-align: center;">${getStatusLabel(s.status)}</td>
-      <td style="border: 1px solid #e5e7eb; padding: 6px;">${s.supervisor || '-'}</td>
-      <td style="border: 1px solid #e5e7eb; padding: 6px;">${s.remarks || '-'}</td>
+      <td style="mso-number-format:'\\@'; border: 1px solid #e5e7eb; padding: 6px; text-align: center;">${index + 1}</td>
+      <td style="mso-number-format:'\\@'; border: 1px solid #e5e7eb; padding: 6px; text-align: center; font-family: monospace;">${s.studentId}</td>
+      <td style="mso-number-format:'\\@'; border: 1px solid #e5e7eb; padding: 6px; font-weight: bold;">${s.name || '-'}</td>
+      <td style="mso-number-format:'\\@'; border: 1px solid #e5e7eb; padding: 6px; text-align: center;">${getMajorLabel(s.major)}</td>
+      <td style="mso-number-format:'\\@'; border: 1px solid #e5e7eb; padding: 6px; text-align: center;">${s.internshipType === InternshipType.INTERNSHIP ? 'ฝึกงาน' : 'สหกิจศึกษา'}</td>
+      <td style="mso-number-format:'\\@'; border: 1px solid #e5e7eb; padding: 6px;">${s.location || '-'}</td>
+      <td style="mso-number-format:'\\@'; border: 1px solid #e5e7eb; padding: 6px;">${s.position || '-'}</td>
+      <td style="mso-number-format:'\\@'; border: 1px solid #e5e7eb; padding: 6px; text-align: center;">${s.term || '-'}</td>
+      <td style="mso-number-format:'\\@'; border: 1px solid #e5e7eb; padding: 6px; text-align: center;">${s.academicYear || '-'}</td>
+      <td style="mso-number-format:'\\@'; border: 1px solid #e5e7eb; padding: 6px; text-align: center;">${formatDateBE(s.startDate)}</td>
+      <td style="mso-number-format:'\\@'; border: 1px solid #e5e7eb; padding: 6px; text-align: center;">${formatDateBE(s.endDate)}</td>
+      <td style="mso-number-format:'\\@'; border: 1px solid #e5e7eb; padding: 6px; text-align: center;">${getStatusLabel(s.status)}</td>
+      <td style="mso-number-format:'\\@'; border: 1px solid #e5e7eb; padding: 6px;">${s.supervisor || '-'}</td>
+      <td style="mso-number-format:'\\@'; border: 1px solid #e5e7eb; padding: 6px;">${s.remarks || '-'}</td>
     </tr>
   `).join('');
 
@@ -131,7 +137,8 @@ export const exportToExcel = (students: StudentStatusRecord[], customTitle?: str
   URL.revokeObjectURL(url);
 };
 
-export const exportToWord = (students: StudentStatusRecord[], customTitle?: string) => {
+export const exportToWord = (list: StudentStatusRecord[], customTitle?: string) => {
+  const students = plain(list);
   const title = customTitle || 'รายงานรายชื่อนักศึกษาฝึกงานและสหกิจศึกษา';
   const printDate = new Date().toLocaleDateString('th-TH', { 
     day: 'numeric', 
@@ -209,7 +216,7 @@ export const exportToWord = (students: StudentStatusRecord[], customTitle?: stri
               <th style="width: 160px;">ชื่อ-นามสกุล</th>
               <th style="width: 110px;">สาขาวิชา</th>
               <th style="width: 60px;">รูปแบบ</th>
-              <th>สถานที่ฝึกงาน</th>
+              <th>สถานประกอบการ</th>
               <th>ตำแหน่ง</th>
               <th style="width: 70px;">เทอม/ปี</th>
               <th style="width: 85px;">สถานะ</th>
@@ -250,7 +257,8 @@ export const exportToWord = (students: StudentStatusRecord[], customTitle?: stri
   URL.revokeObjectURL(url);
 };
 
-export const exportToPDF = (students: StudentStatusRecord[], customTitle?: string) => {
+export const exportToPDF = (list: StudentStatusRecord[], customTitle?: string) => {
+  const students = plain(list);
   const title = customTitle || 'รายงานรายชื่อนักศึกษาฝึกงานและสหกิจศึกษา';
   const printDate = new Date().toLocaleDateString('th-TH', { 
     day: 'numeric', 
@@ -392,7 +400,7 @@ export const exportToPDF = (students: StudentStatusRecord[], customTitle?: strin
             <th style="width: 140px;">ชื่อ-นามสกุล</th>
             <th style="width: 100px;">สาขาวิชา</th>
             <th style="width: 50px;">รูปแบบ</th>
-            <th>สถานที่ฝึกงาน</th>
+            <th>สถานประกอบการ</th>
             <th>ตำแหน่งงาน</th>
             <th style="width: 60px;">เทอม/ปี</th>
             <th style="width: 75px;">สถานะ</th>

@@ -11,9 +11,9 @@ interface Props {
 /** What each shortcut does for the student, in plain words */
 const LINK_INFO: Record<StepLink, { label: string; desc: string; chip: string; icon: React.ReactNode }> = {
   '': { label: 'ไม่มีปุ่ม', desc: 'แสดงแค่ชื่อและคำอธิบาย', chip: '', icon: <MinusCircle size={15} /> },
-  sites: { label: 'ดูสถานที่ฝึก', desc: 'ปุ่มพาไปหน้ารายชื่อสถานประกอบการ', chip: 'ดูสถานที่', icon: <MapPin size={15} /> },
-  app: { label: 'เอกสารสมัครงาน', desc: 'ปุ่มพาไปเอกสารหมวด “สมัครงาน”', chip: 'เอกสารสมัคร', icon: <FileText size={15} /> },
-  monitor: { label: 'เอกสารระหว่างฝึก', desc: 'ปุ่มพาไปเอกสารหมวด “ระหว่างฝึกงาน”', chip: 'เอกสารระหว่างฝึก', icon: <FileText size={15} /> },
+  sites: { label: 'ดูที่ฝึก', desc: 'ปุ่มพาไปหน้ารายชื่อสถานประกอบการ', chip: 'ดูที่ฝึก', icon: <MapPin size={15} /> },
+  app: { label: 'เอกสารก่อนออกฝึก', desc: 'ปุ่มพาไปเอกสารหมวด “ก่อนออกฝึก”', chip: 'เอกสารก่อนออกฝึก', icon: <FileText size={15} /> },
+  monitor: { label: 'เอกสารระหว่างฝึก', desc: 'ปุ่มพาไปเอกสารหมวด “ระหว่างฝึก”', chip: 'เอกสารระหว่างฝึก', icon: <FileText size={15} /> },
   deadline: { label: 'วันกำหนดการถัดไป', desc: 'แสดงวันที่จากเมนู “กำหนดการ” ที่ใกล้ที่สุด', chip: 'กำหนดการ', icon: <CalendarClock size={15} /> },
 };
 
@@ -84,7 +84,7 @@ const ChecklistEditor: React.FC<Props> = ({ value, onChange }) => {
       <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 p-3.5 flex gap-3">
         <Info size={16} className="text-slate-400 shrink-0 mt-0.5" />
         <div className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed space-y-1">
-          <p><b className="font-semibold text-slate-800 dark:text-slate-100">เช็กลิสต์นี้คืออะไร</b> รายการขั้นตอนที่นักศึกษาเห็นในแท็บ “เช็กลิสต์” หลังเข้าสู่ระบบ และติ๊กได้เองเมื่อทำเสร็จ</p>
+          <p><b className="font-semibold text-slate-800 dark:text-slate-100">เช็กลิสต์นี้คืออะไร</b> รายการขั้นตอนที่นักศึกษาเห็นในหน้า “เช็กลิสต์” เปิดดูได้โดยไม่ต้องเข้าสู่ระบบ และติ๊กได้เองเมื่อทำเสร็จ</p>
           <p><b className="font-semibold text-slate-800 dark:text-slate-100">วิธีแก้</b> กด <Pencil size={11} className="inline -mt-0.5" /> ที่ขั้นตอนเพื่อแก้ไข · ใช้ลูกศรเพื่อเรียงลำดับ · กด “เพิ่มขั้นตอน” ในแต่ละช่วง แล้วกด <b className="font-semibold">บันทึก</b> ด้านล่างสุดของหน้า</p>
           <p><b className="font-semibold text-slate-800 dark:text-slate-100">ภาษา</b> กรอกภาษาไทยอย่างเดียวได้ ระบบแปลเป็นอังกฤษ อาหรับ และมลายูให้ตอนบันทึก</p>
         </div>
@@ -119,7 +119,7 @@ const ChecklistEditor: React.FC<Props> = ({ value, onChange }) => {
                 <span className={`w-1.5 h-8 rounded-full shrink-0 ${gi.tone}`} />
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">ช่วง “{CHECKLIST_GROUPS_TH[g]}” <span className="font-normal text-slate-400">· {list.length} ขั้นตอน</span></p>
-                  <p className="text-[11px] text-slate-400 truncate">{gi.desc}</p>
+                  <p className="text-[11px] text-slate-500 leading-snug">{gi.desc}</p>
                 </div>
               </div>
               <button onClick={() => add(g as 0 | 1 | 2)} className={btn('secondary', 'sm')}><Plus size={14} /> เพิ่มขั้นตอน</button>
@@ -134,16 +134,16 @@ const ChecklistEditor: React.FC<Props> = ({ value, onChange }) => {
                 return (
                   <li key={s.id} className={open ? 'bg-slate-50/70 dark:bg-slate-800/30' : ''}>
                     {/* Summary row */}
-                    <div className="px-3 sm:px-3.5 py-2.5 flex items-center gap-2.5">
+                    <div className="px-3 sm:px-3.5 py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-x-2.5 gap-y-1">
                       <span className={`w-6 h-6 shrink-0 rounded-full text-xs font-bold flex items-center justify-center ${gi.soft}`}>{i + 1}</span>
-                      <button type="button" onClick={() => setEditing(open ? null : s.id)} className="flex-1 min-w-0 text-left">
-                        <span className={`block text-sm truncate ${title ? 'font-medium text-slate-800 dark:text-slate-100' : 'italic text-rose-500'}`}>{title || 'ยังไม่มีชื่อขั้นตอน'}</span>
-                        <span className="flex items-center gap-2 text-[11px] text-slate-400 min-w-0">
-                          {hint && <span className="truncate">{hint}</span>}
+                      <button type="button" onClick={() => setEditing(open ? null : s.id)} className="flex-1 basis-[calc(100%-40px)] sm:basis-0 min-w-0 min-h-[44px] text-left">
+                        <span className={`block text-sm break-words ${title ? 'font-medium text-slate-800 dark:text-slate-100' : 'italic text-rose-500'}`}>{title || 'ยังไม่มีชื่อขั้นตอน'}</span>
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500 min-w-0">
+                          {hint && <span className="min-w-0 break-words">{hint}</span>}
                           {li.chip && <span className="shrink-0 inline-flex items-center gap-1 px-1.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500">{li.icon}{li.chip}</span>}
                         </span>
                       </button>
-                      <div className="flex items-center gap-0.5 shrink-0">
+                      <div className="w-full sm:w-auto flex items-center justify-end gap-0.5 shrink-0">
                         <button onClick={() => move(s.id, -1)} disabled={i === 0} className={`${iconBtn} disabled:opacity-30`} aria-label="เลื่อนขึ้น" title="เลื่อนขึ้น"><ArrowUp size={15} /></button>
                         <button onClick={() => move(s.id, 1)} disabled={i === list.length - 1} className={`${iconBtn} disabled:opacity-30`} aria-label="เลื่อนลง" title="เลื่อนลง"><ArrowDown size={15} /></button>
                         <button onClick={() => setEditing(open ? null : s.id)} className={`${iconBtn} ${open ? '!bg-[#630330] !text-white dark:!bg-amber-400 dark:!text-slate-900' : ''}`} aria-label={open ? 'เสร็จ' : 'แก้ไข'} title={open ? 'เสร็จ' : 'แก้ไข'}>{open ? <Check size={15} /> : <Pencil size={15} />}</button>

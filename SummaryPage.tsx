@@ -2,6 +2,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { ClipboardList, ArrowLeft, Share2, Printer, RefreshCw, FileSpreadsheet, FileText, Info, UserRound, PenLine } from 'lucide-react';
 import { StudentStatusRecord, ApplicationStatus, Major } from './types';
+import { TERMS } from './constants';
 import SharedSummaryTable, { SupervisorSaveFn } from './SharedSummaryTable';
 import { LockMap, FieldLock, getEditorName, setEditorName } from './liveSync';
 import { formatDateBE } from './dateUtils';
@@ -90,7 +91,7 @@ const SummaryPage: React.FC<SummaryPageProps> = ({
 
   const terms = useMemo(() => {
     const uniqueTerms = Array.from(new Set(students.map(s => String(s.term || '').trim()).filter(Boolean)))
-      .filter(t => /^\d+$/.test(t) && t !== '3'); // Ensure only numeric values are treated as term numbers, excluding term 3
+      .filter(t => TERMS.includes(t));
     return uniqueTerms.sort();
   }, [students]);
 
@@ -143,7 +144,7 @@ const SummaryPage: React.FC<SummaryPageProps> = ({
   return (
     <>
       <ToastStack toasts={toasts} onDismiss={(id) => setToasts(prev => prev.filter(t => t.id !== id))} />
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      <div className="wa min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
         <style dangerouslySetInnerHTML={{ __html: `
           @media print {
             @page { size: auto; margin: 0 !important; }
@@ -170,10 +171,10 @@ const SummaryPage: React.FC<SummaryPageProps> = ({
               {logo
                 ? <img src={logo} alt="โลโก้" className="h-7 max-w-[120px] object-contain shrink-0" />
                 : <ClipboardList size={18} className="text-[#630330] dark:text-amber-400 shrink-0" />}
-              <h1 className="text-base font-semibold truncate">สรุปภาพรวมการฝึกงาน</h1>
+              <h1 className="text-[15px] sm:text-base font-semibold leading-snug line-clamp-2">สรุปภาพรวมการฝึกงาน</h1>
               <span className={`hidden sm:inline-flex items-center gap-1.5 h-6 px-2 rounded-full text-[11px] font-medium ${liveSupported === false ? 'bg-slate-100 dark:bg-slate-800 text-slate-500' : 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'}`}>
                 <span className={`w-1.5 h-1.5 rounded-full ${liveSupported === false ? 'bg-slate-400' : 'bg-emerald-500 animate-pulse'}`} />
-                {liveSupported === false ? 'รีเฟรชทุก 6 วินาที' : 'เรียลไทม์'}
+                {liveSupported === false ? 'อัปเดตอัตโนมัติ' : 'อัปเดตทันที'}
               </span>
               {editingCount > 0 && (
                 <span className="hidden md:inline-flex items-center gap-1.5 h-6 px-2 rounded-full bg-amber-50 dark:bg-amber-500/10 text-[11px] font-medium text-amber-700 dark:text-amber-300">
@@ -184,7 +185,7 @@ const SummaryPage: React.FC<SummaryPageProps> = ({
             <div className="ml-auto flex items-center gap-1.5">
               <button onClick={handleManualRefresh} disabled={isLoading || isSyncing} className={btn('ghost', 'sm')} title="รีเฟรชข้อมูล">
                 <RefreshCw size={14} className={isLoading || isSyncing ? 'animate-spin' : ''} />
-                <span className="hidden md:inline">{isLoading || isSyncing ? 'กำลังซิงค์…' : 'รีเฟรช'}</span>
+                <span className="hidden md:inline">{isLoading || isSyncing ? 'กำลังโหลด…' : 'รีเฟรช'}</span>
               </button>
               <div className="hidden sm:flex items-center">
                 <button onClick={() => exportToExcel(summaryStudents, exportTitle)} className={btn('ghost', 'sm')} title="ดาวน์โหลด Excel"><FileSpreadsheet size={14} /> <span className="hidden lg:inline">Excel</span></button>
@@ -281,7 +282,7 @@ const SummaryPage: React.FC<SummaryPageProps> = ({
             />
           </div>
           <footer className="no-print flex items-center justify-between text-[11px] text-slate-400">
-            <span>{isSyncing ? 'กำลังบันทึกข้อมูล…' : 'เชื่อมต่อแบบเรียลไทม์'}</span>
+            <span>{isSyncing ? 'กำลังบันทึกข้อมูล…' : 'เห็นการแก้ไขของกันและกันทันที'}</span>
             <span>รีเฟรชล่าสุด {lastRefreshedAt.toLocaleTimeString('th-TH')}</span>
           </footer>
           <div className="hidden print:block mt-4 text-[10px] text-slate-400 text-right italic">

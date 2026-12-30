@@ -36,9 +36,10 @@ export const useLiveSupervisors = ({ enabled, intervalMs = 3500, currentVersion,
   currentVersionRef.current = currentVersion;
   const inFlight = useRef(false);
   const supportedRef = useRef<boolean | null>(null);
+  const failures = useRef(0), waitUntil = useRef(0);
 
   const poll = useCallback(async () => {
-    if (inFlight.current || supportedRef.current === false) return;
+    if (inFlight.current || supportedRef.current === false || Date.now() < waitUntil.current) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     inFlight.current = true;
     try {
@@ -49,6 +50,7 @@ export const useLiveSupervisors = ({ enabled, intervalMs = 3500, currentVersion,
         return;
       }
       supportedRef.current = true;
+      failures.current = 0;
       setSupported(true);
       const me = getClientId();
       const others: LockMap = {};
@@ -68,6 +70,9 @@ export const useLiveSupervisors = ({ enabled, intervalMs = 3500, currentVersion,
       if (onSnapshotRef.current) onSnapshotRef.current(snap);
       if (snap.rows && onRowsRef.current) onRowsRef.current(snap.rows);
     } catch (e) {
+      // Ask less often while the server has trouble: 10 s, 20 s, 40 s, then once a minute
+      failures.current++;
+      waitUntil.current = Date.now() + Math.min(60000, 5000 * 2 ** failures.current);
       console.warn('live poll failed', e);
     } finally {
       inFlight.current = false;

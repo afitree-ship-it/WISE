@@ -1,11 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { NotebookPen, Building2, Clock, ClipboardCheck, RefreshCw, KeyRound, Unlock, MapPin, AlertCircle, Phone, ExternalLink, Users } from 'lucide-react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import { Ban, NotebookPen, Building2, Clock, ClipboardCheck, RefreshCw, KeyRound, Unlock, MapPin, AlertCircle, Phone, ExternalLink, Users } from 'lucide-react';
 import { StudentStatusRecord, Language } from '../../types';
-import { StudentBundle, adminCall, attendanceSummary, backendHasStudents } from '../../studentApi';
+import { NetError, StudentBundle, adminCall, attendanceSummary, backendHasStudents, netText } from '../../studentApi';
+import { PageLoading, lazyPage } from '../../lazyPage';
 import { Modal, btn, card } from './ui';
-import MapPicker from '../student/MapPicker';
 import EvalResult from '../student/EvalResult';
 import { fmtDate, fmtTime, sortRecords, typeName } from '../student/shared';
+
+const MapPicker = lazyPage(() => import('../student/MapPicker'));
 
 interface Props {
   student: StudentStatusRecord | null;
@@ -23,6 +25,8 @@ const KV: React.FC<{ k: string; v?: React.ReactNode }> = ({ k, v }) => (
 );
 
 /** Staff view of one student's logbook, diary, attendance and mentor evaluation. */
+const intoView = (el: HTMLDivElement | null) => { el?.scrollIntoView({ block: 'nearest' }); };
+
 const StudentRecordsModal: React.FC<Props> = ({ student, onClose, notify }) => {
   const [bundle, setBundle] = useState<StudentBundle | null>(null);
   const [err, setErr] = useState('');
@@ -30,23 +34,25 @@ const StudentRecordsModal: React.FC<Props> = ({ student, onClose, notify }) => {
   const [view, setView] = useState<View>('org');
   const [rid, setRid] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmEval, setConfirmEval] = useState(false);
   const [busy, setBusy] = useState('');
+  const [tempPass, setTempPass] = useState('');
 
   const load = async () => {
     if (!student) return;
     setLoading(true); setErr('');
     try {
-      if (!(await backendHasStudents())) { setErr('ระบบหลังบ้านยังไม่รองรับส่วนนี้ ต้อง redeploy code.gs ก่อน'); return; }
+      if (!(await backendHasStudents())) { setErr('ติดต่อระบบหลังบ้านไม่ได้ หรือยังเป็นเวอร์ชันเก่า กรุณากดรีเฟรช ถ้ายังไม่ได้ให้แจ้งผู้ดูแลเว็บ'); return; }
       const r = await adminCall('view', { studentId: student.studentId });
-      if (r?.status === 'unauthorized') { setErr('สิทธิ์ผู้ดูแลหมดอายุ กรุณาออกจากระบบแล้วเข้าใหม่'); return; }
+      if (r?.status === 'unauthorized') { window.dispatchEvent(new Event('wise-admin-unauthorized')); return; }
       if (r?.status !== 'success') throw new Error();
       setBundle(r.bundle);
       const sorted = sortRecords(r.bundle.records);
       setRid(cur => (sorted.some(x => x.id === cur) ? cur : (sorted.find(x => x.id === student.id) || sorted[0])?.id || ''));
-    } catch { setErr('โหลดข้อมูลไม่สำเร็จ'); } finally { setLoading(false); }
+    } catch (x) { setErr(x instanceof NetError ? netText(x) : 'โหลดข้อมูลไม่สำเร็จ กรุณาลองใหม่'); } finally { setLoading(false); }
   };
 
-  useEffect(() => { setBundle(null); setView('org'); setConfirmReset(false); if (student) { setRid(student.id); load(); } }, [student?.studentId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setBundle(null); setTempPass(''); setView('org'); setConfirmReset(false); setConfirmEval(false); if (student) { setRid(student.id); load(); } }, [student?.studentId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const records = useMemo(() => (bundle ? sortRecords(bundle.records) : []), [bundle]);
   const record = records.find(r => r.id === rid);
@@ -58,15 +64,29 @@ const StudentRecordsModal: React.FC<Props> = ({ student, onClose, notify }) => {
   const evals = bundle && rid ? bundle.evaluations[rid] || [] : [];
   const sum = record ? attendanceSummary(att, wp, record.startDate, record.endDate, bundle?.today) : null;
 
-  const resetPin = async () => {
+  const resetPassword = async () => {
     if (!student) return;
-    setBusy('pin');
+    setBusy('password');
     try {
-      const r = await adminCall('resetPin', { studentId: student.studentId });
+      const r = await adminCall('resetPassword', { studentId: student.studentId });
+      if (r?.message === 'no_account') { notify('นักศึกษาคนนี้ยังไม่ได้สมัครสมาชิก', 'error'); return; }
       if (r?.status !== 'success') throw new Error();
-      notify('รีเซ็ต PIN แล้ว นักศึกษาตั้ง PIN ใหม่ได้ตอนล็อกอินครั้งถัดไป');
+      setTempPass(r.password);
       setConfirmReset(false);
-    } catch { notify('รีเซ็ต PIN ไม่สำเร็จ', 'error'); } finally { setBusy(''); }
+    } catch { notify('ออกรหัสชั่วคราวไม่สำเร็จ', 'error'); } finally { setBusy(''); }
+  };
+
+  // The link goes to the mentor through the student, so staff need a way to undo a result that is not the mentor's
+  const cancelEval = async () => {
+    if (!student || !rid) return;
+    setBusy('eval');
+    try {
+      const r = await adminCall('resetEval', { studentId: student.studentId, recordId: rid });
+      if (r?.status !== 'success') throw new Error();
+      notify('ยกเลิกผลประเมินแล้ว ลิงก์เดิมใช้ไม่ได้ นักศึกษาต้องส่งลิงก์ใหม่ให้พี่เลี้ยง');
+      setConfirmEval(false);
+      await load();
+    } catch { notify('ยกเลิกผลประเมินไม่สำเร็จ กรุณาลองใหม่', 'error'); } finally { setBusy(''); }
   };
 
   const unlock = async () => {
@@ -81,7 +101,7 @@ const StudentRecordsModal: React.FC<Props> = ({ student, onClose, notify }) => {
   };
 
   const tabs: { id: View; label: string; icon: React.ReactNode; n?: number }[] = [
-    { id: 'org', label: 'ข้อมูลหน่วยงาน', icon: <Building2 size={14} /> },
+    { id: 'org', label: 'ข้อมูลสถานประกอบการ', icon: <Building2 size={14} /> },
     { id: 'diary', label: 'บันทึกรายวัน', icon: <NotebookPen size={14} />, n: diaryDays.length },
     { id: 'time', label: 'ลงเวลา', icon: <Clock size={14} />, n: sum?.days },
     { id: 'eval', label: 'ผลประเมิน', icon: <ClipboardCheck size={14} />, n: evals.length },
@@ -100,15 +120,15 @@ const StudentRecordsModal: React.FC<Props> = ({ student, onClose, notify }) => {
           <div className="mr-auto flex items-center gap-2">
             {confirmReset ? (
               <>
-                <span className="text-xs text-slate-500">รีเซ็ต PIN ของนักศึกษาคนนี้?</span>
-                <button onClick={resetPin} disabled={busy === 'pin'} className={btn('danger', 'sm')}>{busy === 'pin' ? <RefreshCw size={13} className="animate-spin" /> : null}ยืนยัน</button>
+                <span className="text-xs text-slate-500">ออกรหัสผ่านชั่วคราวให้นักศึกษาคนนี้?</span>
+                <button onClick={resetPassword} disabled={busy === 'password'} className={btn('danger', 'sm')}>{busy === 'password' ? <RefreshCw size={13} className="animate-spin" /> : null}ยืนยัน</button>
                 <button onClick={() => setConfirmReset(false)} className={btn('ghost', 'sm')}>ยกเลิก</button>
               </>
             ) : (
-              <button onClick={() => setConfirmReset(true)} disabled={!bundle} className={btn('ghost', 'sm')} title="ใช้เมื่อนักศึกษาลืม PIN"><KeyRound size={14} /> รีเซ็ต PIN</button>
+              <button onClick={() => setConfirmReset(true)} disabled={!bundle} className={btn('ghost', 'sm')} title="ใช้เมื่อนักศึกษาลืมรหัสผ่าน"><KeyRound size={14} /> ออกรหัสชั่วคราว</button>
             )}
           </div>
-          <button onClick={load} disabled={loading} className={btn('secondary')}><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /> โหลดใหม่</button>
+          <button onClick={load} disabled={loading} className={btn('secondary')}><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /> รีเฟรช</button>
           <button onClick={onClose} className={btn('primary')}>ปิด</button>
         </>
       }
@@ -119,6 +139,7 @@ const StudentRecordsModal: React.FC<Props> = ({ student, onClose, notify }) => {
         <div className="py-16 flex justify-center text-slate-400"><RefreshCw size={20} className="animate-spin" /></div>
       ) : (
         <div className="space-y-4">
+          {tempPass && <p role="status" className="p-4 rounded-xl bg-amber-50 dark:bg-amber-500/10 text-sm text-amber-900 dark:text-amber-200">รหัสผ่านชั่วคราว <b className="font-mono text-lg select-all">{tempPass}</b> แจ้งเจ้าตัวเท่านั้น ระบบจะให้ตั้งรหัสใหม่เมื่อเข้าใช้งาน</p>}
           {bundle.photo && (
             <div className="flex items-center gap-3">
               <img src={bundle.photo} alt={student?.name} referrerPolicy="no-referrer" className="w-16 h-16 rounded-xl object-cover ring-1 ring-slate-200 dark:ring-slate-700" />
@@ -145,10 +166,10 @@ const StudentRecordsModal: React.FC<Props> = ({ student, onClose, notify }) => {
           </div>
 
           {view === 'org' && (
-            !lb ? <p className="py-10 text-center text-sm text-slate-400">นักศึกษายังไม่ได้กรอกข้อมูลหน่วยงาน</p> : (
+            !lb ? <p className="py-10 text-center text-sm text-slate-400">นักศึกษายังไม่ได้กรอกข้อมูลสถานประกอบการ</p> : (
               <div className="space-y-4">
                 <div className={`${card} p-4 grid sm:grid-cols-2 gap-4`}>
-                  <KV k="ชื่อหน่วยงาน" v={lb.orgName} />
+                  <KV k="ชื่อสถานประกอบการ" v={lb.orgName} />
                   <KV k="ที่อยู่" v={lb.orgAddress} />
                   <KV k="พี่เลี้ยง" v={lb.mentorName ? `${lb.mentorName}${lb.mentorPosition ? ` · ${lb.mentorPosition}` : ''}` : ''} />
                   <KV k="เบอร์โทร" v={lb.mentorPhone ? <span className="inline-flex items-center gap-1.5 select-all"><Phone size={13} className="text-slate-400" />{lb.mentorPhone}</span> : ''} />
@@ -156,11 +177,11 @@ const StudentRecordsModal: React.FC<Props> = ({ student, onClose, notify }) => {
                   <KV k="LINE" v={lb.line} />
                   <KV k="ที่พักระหว่างฝึก" v={lb.lodging} />
                   <KV k="นักศึกษาร่วมปฏิบัติงาน" v={(lb.coworkers || []).length ? <span className="flex flex-col">{lb.coworkers!.map((c, i) => <span key={i} className="inline-flex items-center gap-1.5"><Users size={12} className="text-slate-400" />{c.name}{c.studentId ? ` (${c.studentId})` : ''}</span>)}</span> : ''} />
-                  <div className="sm:col-span-2"><KV k="ประวัติหน่วยงานโดยย่อ" v={lb.orgHistory ? <span className="whitespace-pre-wrap">{lb.orgHistory}</span> : ''} /></div>
+                  <div className="sm:col-span-2"><KV k="ประวัติสถานประกอบการโดยย่อ" v={lb.orgHistory ? <span className="whitespace-pre-wrap">{lb.orgHistory}</span> : ''} /></div>
                 </div>
                 {lb.lat && lb.lng && (
                   <div className="space-y-1.5">
-                    <MapPicker lang={Language.TH} readOnly value={{ lat: lb.lat, lng: lb.lng }} height={240} />
+                    <Suspense fallback={<PageLoading className="h-[240px]" />}><MapPicker lang={Language.TH} readOnly value={{ lat: lb.lat, lng: lb.lng }} height={240} /></Suspense>
                     <a href={`https://www.google.com/maps?q=${lb.lat},${lb.lng}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-xs text-[#630330] dark:text-amber-300 hover:underline"><ExternalLink size={13} />เปิดใน Google Maps</a>
                   </div>
                 )}
@@ -198,11 +219,11 @@ const StudentRecordsModal: React.FC<Props> = ({ student, onClose, notify }) => {
                     </div>
                     {wp.locked && <button onClick={unlock} disabled={busy === 'unlock'} className={btn('secondary', 'sm')}>{busy === 'unlock' ? <RefreshCw size={13} className="animate-spin" /> : <Unlock size={13} />} ปลดล็อกให้ปักหมุดใหม่</button>}
                   </div>
-                  <MapPicker lang={Language.TH} readOnly value={{ lat: wp.lat, lng: wp.lng }} radius={wp.radius} height={240}
+                  <Suspense fallback={<PageLoading className="h-[240px]" />}><MapPicker lang={Language.TH} readOnly value={{ lat: wp.lat, lng: wp.lng }} radius={wp.radius} height={240}
                     extra={att.slice(0, 30).flatMap(a => [
                       a.inLat && a.inLng ? { lat: a.inLat, lng: a.inLng, color: '#10b981', label: `เข้า ${fmtDate(a.date, Language.TH, { day: 'numeric', month: 'short' })} ${fmtTime(a.inTime)} · ${a.inDist} ม.` } : null,
                       a.outLat && a.outLng ? { lat: a.outLat, lng: a.outLng, color: '#f59e0b', label: `ออก ${fmtDate(a.date, Language.TH, { day: 'numeric', month: 'short' })} ${fmtTime(a.outTime)} · ${a.outDist} ม.` } : null,
-                    ].filter(Boolean) as any)} />
+                    ].filter(Boolean) as any)} /></Suspense>
                   <p className="text-[11px] text-slate-400">จุดเขียว = ตำแหน่งตอนลงเวลาเข้า · จุดส้ม = ตอนลงเวลาออก (30 วันล่าสุด)</p>
                 </div>
               )}
@@ -236,7 +257,17 @@ const StudentRecordsModal: React.FC<Props> = ({ student, onClose, notify }) => {
 
           {view === 'eval' && (
             evals.length === 0 ? <p className="py-10 text-center text-sm text-slate-400">{bundle.evalLinks[rid] ? 'สร้าง QR แล้ว รอพี่เลี้ยงส่งแบบประเมิน' : 'นักศึกษายังไม่ได้สร้าง QR สำหรับประเมิน'}</p> : (
-              <div className="space-y-3">{evals.map((e, i) => <div key={i} className={`${card} p-5`}><EvalResult criteria={bundle.criteria} result={e} /></div>)}</div>
+              <div className="space-y-3">{evals.map((e, i) => <div key={i} className={`${card} p-5`}><EvalResult criteria={bundle.criteria} result={e} /></div>)}
+                {confirmEval ? (
+                  <div ref={intoView} className="p-4 rounded-xl bg-amber-50 dark:bg-amber-500/10 text-sm text-amber-900 dark:text-amber-200">
+                    <p>ยกเลิกผลนี้และออกลิงก์ใหม่? ใช้เมื่อสงสัยว่าผู้ประเมินไม่ใช่พี่เลี้ยงตัวจริง คำตอบเดิมยังเก็บไว้ในชีต</p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button onClick={cancelEval} disabled={busy === 'eval'} className={btn('danger', 'sm')}>{busy === 'eval' && <RefreshCw size={13} className="animate-spin" />}ยืนยันยกเลิกผล</button>
+                      <button onClick={() => setConfirmEval(false)} className={btn('ghost', 'sm')}>ไม่ยกเลิก</button>
+                    </div>
+                  </div>
+                ) : <button onClick={() => setConfirmEval(true)} className={btn('ghost', 'sm')}><Ban size={14} /> ยกเลิกผลประเมินนี้</button>}
+              </div>
             )
           )}
         </div>

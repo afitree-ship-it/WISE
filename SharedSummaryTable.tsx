@@ -158,7 +158,7 @@ const SupervisorInput: React.FC<SupervisorInputProps> = ({
             : saveStatus === 'saved'
               ? <Check size={12} className="text-emerald-600 shrink-0" />
               : <Lock size={12} className="text-emerald-600 dark:text-emerald-400 shrink-0" />}
-          <span className="text-xs font-semibold text-emerald-900 dark:text-emerald-200 truncate" title={val}>{val}</span>
+          <span className="min-w-0 text-xs font-semibold text-emerald-900 dark:text-emerald-200 break-words" title={val}>{val}</span>
         </div>
         {!disabled && saveStatus !== 'saving' && (
           <button

@@ -35,7 +35,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ students, schedules, onBa
   }, [fetchFromSheets]);
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="wa min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <header className="no-print sticky top-0 z-30 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 h-14 flex items-center gap-3">
           <button onClick={onBack} className="w-9 h-9 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-white transition" title="กลับหน้าหลัก">
@@ -44,7 +44,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ students, schedules, onBa
           {logo
             ? <img src={logo} alt="โลโก้" className="h-7 max-w-[120px] object-contain" />
             : <span className="w-7 h-7 rounded-lg bg-[#630330] text-[#D4AF37] flex items-center justify-center text-xs font-extrabold">W</span>}
-          <h1 className="text-base font-semibold truncate">แดชบอร์ดการฝึกงานและสหกิจศึกษา</h1>
+          <h1 className="text-[15px] sm:text-base font-semibold leading-snug line-clamp-2">แดชบอร์ดการฝึกงานและสหกิจศึกษา</h1>
           <div className="ml-auto flex items-center gap-1.5">
             <span className="hidden md:inline text-[11px] text-slate-400 mr-1">อัปเดต {refreshedAt.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}</span>
             <button onClick={() => fetchFromSheets?.().then(() => setRefreshedAt(new Date()))} disabled={isLoading} className={btn('ghost', 'sm')} title="รีเฟรช">
